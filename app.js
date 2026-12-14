@@ -272,8 +272,7 @@ function renderAll() {
   renderStaffGrid(effectiveStaff);
   renderSecurityLogs();
   renderReports();
-  renderChatMessages();
-  renderNewsTriage();
+  renderExecMeeting();
   renderGuestPasses();
   renderCompanyAssets();
   renderDeptChatList();
@@ -419,6 +418,7 @@ function renderReports() {
               <div class="k-report-tags">
                 <span class="tag-pill">${escapeHtml(t.asset_category)}</span>
                 <span class="status-pill status-${t.status === 'PENDING_CEO' ? 'REVIEWING' : 'WORKING'}">${formatStatusKr(t.status)}</span>
+                ${String(t.title || '').includes('[자발적 제안]') ? `<span class="rd-badge">💡 자발적 제안</span>` : ''}
                 ${t.proposed_asset_update?.asset_id ? `<span class="auto-apply-badge">🔄 승인 시 자산 자동 반영</span>` : ''}
               </div>
               <div class="k-report-snippet">${renderMarkdown(t.member_draft || '초안 작성 중...')}</div>
@@ -543,39 +543,46 @@ async function handleDecision(taskId, decision, feedback = '') {
 }
 
 // ============================================================================
-// 채팅 & 뉴스 4단계 분류
+// 👔 팀장 전용 회의실 렌더링 (대표 + 강시우·한도윤·최진혁 4인 전용)
 // ============================================================================
-function renderChatMessages() {
-  const list = state.chatHistory[state.activeChatTarget] || [];
-  const box = document.getElementById('chatMessages');
-  const avatar = TARGET_AVATARS[state.activeChatTarget] || '💬';
-  const senderName = TARGET_LABELS[state.activeChatTarget] || '팀장';
+function renderExecMeeting() {
+  const box = document.getElementById('execMeetingMessages');
+  if (!box) return;
 
-  box.innerHTML = list
-    .map((m, idx) => {
-      if (m.sender === 'ai') {
+  const logs = state.departmentLogs.filter((l) => l.department === '팀장회의실');
+  if (!logs.length) {
+    box.innerHTML = `
+      <div class="k-row">
+        <div class="k-avatar">👔</div>
+        <div class="k-col">
+          <span class="k-sender">팀장 전용 회의실</span>
+          <div class="k-bubble other">대표님, 강시우(마케팅)·한도윤(비즈니스)·최진혁(인사총무) 팀장 3인이 대기 중입니다.<br/>프로젝트 화두나 지시를 하나 던져주시면 3인이 협의해 각 부서 업무로 자동 분장하고 즉시 착수하겠습니다.</div>
+        </div>
+      </div>`;
+    return;
+  }
+
+  box.innerHTML = logs
+    .map((m) => {
+      if (m.sender_id === 'ceo') {
         return `
-        <div class="k-row">
-          <div class="k-avatar">${avatar}</div>
+        <div class="k-row me">
           <div class="k-col">
-            <span class="k-sender">${escapeHtml(senderName)}</span>
             <div class="k-bubble-wrap">
-              <div class="k-bubble other">
-                <div>${renderMarkdown(m.message)}</div>
-                <div class="msg-actions">
-                  <button type="button" class="btn btn-sm btn-outline open-chat-artifact-btn" data-idx="${idx}">📄 크게 보기</button>
-                </div>
-              </div>
+              <div class="k-bubble me">${escapeHtml(m.content)}</div>
               <span class="k-time">${formatTimeShort(m.created_at)}</span>
             </div>
           </div>
         </div>`;
       }
+      const avatar = TARGET_AVATARS[m.sender_id] || (m.sender_id === 'system' ? '⚡' : '👔');
       return `
-      <div class="k-row me">
-        <div class="k-col">
+      <div class="k-row">
+        <div class="k-avatar">${avatar}</div>
+        <div class="k-col" style="max-width:85%;">
+          <span class="k-sender">${escapeHtml(m.sender_name)}</span>
           <div class="k-bubble-wrap">
-            <div class="k-bubble me">${escapeHtml(m.message)}</div>
+            <div class="k-bubble other">${renderMarkdown(m.content)}</div>
             <span class="k-time">${formatTimeShort(m.created_at)}</span>
           </div>
         </div>
@@ -583,22 +590,6 @@ function renderChatMessages() {
     })
     .join('');
 
-  box.querySelectorAll('.open-chat-artifact-btn').forEach((btn) => {
-    btn.addEventListener('click', () => {
-      const item = list[Number(btn.dataset.idx)];
-      if (!item) return;
-      const htmlMatch = item.message.match(/```html\s*([\s\S]*?)```/i);
-      const extractedHtml = htmlMatch ? htmlMatch[1].trim() : null;
-      openArtifactViewer({
-        title: `${TARGET_LABELS[state.activeChatTarget] || 'AI'} 답변 산출물`,
-        deliverable_type: extractedHtml ? 'HTML' : 'TEXT',
-        text: item.message,
-        html: extractedHtml,
-        media_urls: [],
-        file_name: `${state.activeChatTarget}_산출물.${extractedHtml ? 'html' : 'md'}`,
-      });
-    });
-  });
   box.scrollTop = box.scrollHeight;
 }
 
@@ -876,82 +867,52 @@ function bindActions() {
     await fetchLiveData();
   });
 
-  // 1:1 채팅 전송
-  document.getElementById('chatForm').addEventListener('submit', async (e) => {
+  // 👔 팀장 전용 회의실 화두 투척 -> 팀장 3인 회의 + 부서별 자동 업무 분장 + 워커 즉시 가동
+  document.getElementById('execMeetingForm')?.addEventListener('submit', async (e) => {
     e.preventDefault();
-    const input = document.getElementById('chatInput');
+    const input = document.getElementById('execMeetingInput');
     const text = input.value.trim();
     if (!text) return;
     input.value = '';
 
-    const target = state.activeChatTarget;
-    state.chatHistory[target] = state.chatHistory[target] || [];
-    state.chatHistory[target].push({ sender: 'ceo', message: text });
-    renderChatMessages();
+    // 낙관적 UI 표시
+    state.departmentLogs.push({
+      department: '팀장회의실',
+      sender_id: 'ceo',
+      sender_name: '대표',
+      sender_role: '대표',
+      message_type: 'CHAT',
+      content: text,
+      is_read: true,
+      created_at: new Date().toISOString(),
+    });
+    renderExecMeeting();
 
     if (state.isDemo) {
-      state.chatHistory[target].push({
-        sender: 'ai',
-        message: `[미리보기 응답] "${text}" 내용을 이윤 추구 관점에서 검토했습니다. 상단의 [📌 업무 지시로 전환] 버튼을 눌러 팀원에게 바로 하달하시겠습니까?`,
-      });
-      renderChatMessages();
+      showToast('🧪 실시간 연결 후 팀장 3인 회의 및 부서별 자동 분장이 작동합니다.');
       return;
     }
 
-    const { data, error } = await state.supabase.functions.invoke('ai-orchestrator', {
-      body: { action: 'chat', target_staff_id: target, message: text },
+    showToast('👔 팀장 3인이 화두를 논의하고 부서별 업무를 자동 분장 중입니다...');
+    const { data, error } = await state.supabase.functions.invoke('executive-meeting', {
+      body: { message: text },
     });
+
     if (error || data?.error) {
-      const detail = await extractFunctionError(data, error);
-      state.chatHistory[target].push({
-        sender: 'ai',
-        message: `⚠️ AI 응답 호출 실패\n[상세 원인] ${detail}`,
-      });
-    } else {
-      state.chatHistory[target].push({
-        sender: 'ai',
-        message: data.reply,
-        created_at: new Date().toISOString(),
-      });
-      if (data.dispatched_task?.id) {
-        triggerWorkerAsync({ task_id: data.dispatched_task.id });
-        showToast(`⚡ 팀장이 [${data.dispatched_task.title}] 업무를 자율 배정하고 즉시 착수했습니다! ([부서톡] 확인)`);
-        fetchLiveData();
-      }
+      showToast(`⚠️ 회의실 호출 실패: ${await extractFunctionError(data, error)}`);
+      return;
     }
-    renderChatMessages();
-  });
 
-  // 뉴스·이슈 기록 저장 (나이사 논의 결과 수동 기록 — API 미소모)
-  document.getElementById('triageNewsBtn').addEventListener('click', async () => {
-    const title = document.getElementById('newsTitleInput').value.trim();
-    const tier = document.getElementById('newsTierSelect').value;
-    const content = document.getElementById('newsContentInput').value.trim();
-    if (!title || !content) return showToast('뉴스 제목과 내용을 입력해 주세요.');
-
-    const tierPrefix = {
-      IMMEDIATE: '🟢 바로적용',
-      LATER: '🟡 추후 적용',
-      REFERENCE: '⚪ 참고',
-      DISCARD: '🔴 버릴것',
-    }[tier];
-    const analysis = `[나이사 논의 기록] ${tierPrefix} — ${content}`;
-
-    if (state.isDemo) {
-      state.newsTriage.unshift({ id: 'nt-' + Date.now(), title, tier, coo_analysis: analysis });
-      renderNewsTriage();
-    } else {
-      await state.supabase.from('news_triage').insert({
-        title,
-        raw_content: content,
-        tier,
-        coo_analysis: analysis,
+    const dispatched = data?.dispatched_tasks || [];
+    if (dispatched.length > 0) {
+      dispatched.forEach((t, idx) => {
+        setTimeout(() => triggerWorkerAsync({ task_id: t.id }), idx * 1800);
       });
-      await fetchLiveData();
+      showToast(`⚡ 팀장 회의 완료! ${dispatched.length}개 부서에 업무 자동 하달 & 즉시 착수됨 ([부서톡] 확인)`);
+    } else {
+      showToast('✅ 팀장 3인 논의가 완료되었습니다.');
     }
-    document.getElementById('newsTitleInput').value = '';
-    document.getElementById('newsContentInput').value = '';
-    showToast(`💾 뉴스가 [${tierPrefix}] 등급으로 저장되었습니다!`);
+    await fetchLiveData();
   });
 
   // 신규 업무 지시 하달

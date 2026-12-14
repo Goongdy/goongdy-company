@@ -4,7 +4,7 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
   <title>Goongdy Company | AI Virtual Office</title>
-  <link rel="stylesheet" href="./style.css?v=10" />
+  <link rel="stylesheet" href="./style.css?v=11" />
 </head>
 <body>
   <!-- 상단 헤더 -->
@@ -21,7 +21,7 @@
       <button class="nav-btn active" data-tab="office">🏢 사무실</button>
       <button class="nav-btn ceo-only" data-tab="deptchat">🗨️ 부서톡 <span id="deptUnreadBadge" class="badge hidden">0</span></button>
       <button class="nav-btn ceo-only" data-tab="reports">📋 결재 <span id="pendingBadge" class="badge hidden">0</span></button>
-      <button class="nav-btn ceo-only" data-tab="chat">💬 지시</button>
+      <button class="nav-btn ceo-only" data-tab="chat">👔 회의실</button>
       <button class="nav-btn ceo-only" data-tab="archive">🗂️ 브리핑</button>
     </nav>
 
@@ -141,50 +141,27 @@
       </div>
     </section>
 
-    <!-- TAB 3: 💬 지시 & 논의 (카톡 1:1 대화방 스타일) -->
+    <!-- TAB 4: 👔 팀장 전용 회의실 (대표 + 강시우·한도윤·최진혁 4인 전용) -->
     <section id="tab-chat" class="tab-panel ceo-only">
-      <div class="kakao-target-strip" id="chatTargets">
-        <button class="target-pill active" data-target="kang_siwoo">📣 강시우 <small>마케팅</small></button>
-        <button class="target-pill" data-target="han_doyoon">💼 한도윤 <small>비즈니스</small></button>
-        <button class="target-pill" data-target="choi_jinhyuk">🛡️ 최진혁 <small>인사총무</small></button>
-      </div>
-
-      <div class="kakao-shell kakao-chat-shell">
+      <div class="kakao-shell kakao-chat-shell exec-meeting-shell">
         <div class="kakao-topbar">
           <div class="kakao-room-title">
-            <span id="activeChatAvatar" class="kakao-room-avatar">📣</span>
+            <span class="kakao-room-avatar">👔</span>
             <div>
-              <strong id="activeChatTitle">강시우 (마케팅팀장)</strong>
-              <small>1:1 업무 논의</small>
+              <strong>팀장 전용 회의실 <span class="dept-member-cnt">4</span></strong>
+              <small>대표 · 강시우(마케팅) · 한도윤(비즈니스) · 최진혁(인사총무)</small>
             </div>
           </div>
-          <button id="convertTaskBtn" class="btn btn-sm btn-accent">📌 업무 지시</button>
+          <button id="convertTaskBtn" class="btn btn-sm btn-outline">📌 수동 지시</button>
         </div>
 
-        <div id="chatMessages" class="kakao-feed"></div>
+        <div id="execMeetingMessages" class="kakao-feed"></div>
 
-        <form id="chatForm" class="kakao-input-bar">
-          <input id="chatInput" type="text" placeholder="메시지를 입력하세요..." required />
+        <form id="execMeetingForm" class="kakao-input-bar">
+          <input id="execMeetingInput" type="text" placeholder="팀장들에게 프로젝트 화두나 지시를 던져주세요..." required />
           <button type="submit" class="btn kakao-send-btn">전송</button>
         </form>
       </div>
-
-      <!-- 뉴스 기록함 (접이식) -->
-      <details class="card news-accordion">
-        <summary>📰 뉴스·이슈 기록함 (펼치기)</summary>
-        <div class="news-triage-box" style="margin-top:10px;">
-          <input id="newsTitleInput" type="text" placeholder="이슈 제목" />
-          <select id="newsTierSelect">
-            <option value="IMMEDIATE">🟢 바로적용</option>
-            <option value="LATER">🟡 추후 적용</option>
-            <option value="REFERENCE">⚪ 참고</option>
-            <option value="DISCARD">🔴 버릴것</option>
-          </select>
-          <textarea id="newsContentInput" rows="2" placeholder="핵심 요약 및 방향"></textarea>
-          <button id="triageNewsBtn" class="btn btn-sm btn-primary" style="width:100%;">💾 기록 저장</button>
-          <div id="newsTriageList" class="triage-list"></div>
-        </div>
-      </details>
     </section>
 
     <!-- TAB 4: 🗂️ 자산 & 브리핑 아카이브 (대표 전용) -->
@@ -233,7 +210,7 @@
     <button class="nav-btn active" data-tab="office"><span>🏢</span><small>사무실</small></button>
     <button class="nav-btn ceo-only" data-tab="deptchat"><span>🗨️</span><small>부서톡</small><em id="mobileDeptBadge" class="mob-badge hidden">0</em></button>
     <button class="nav-btn ceo-only" data-tab="reports"><span>📋</span><small>결재</small><em id="mobilePendingBadge" class="mob-badge hidden">0</em></button>
-    <button class="nav-btn ceo-only" data-tab="chat"><span>💬</span><small>지시</small></button>
+    <button class="nav-btn ceo-only" data-tab="chat"><span>👔</span><small>회의실</small></button>
     <button class="nav-btn ceo-only" data-tab="archive"><span>🗂️</span><small>브리핑</small></button>
   </nav>
 
@@ -406,6 +383,6 @@
   <!-- 토스트 알림 -->
   <div id="toast" class="toast hidden"></div>
 
-  <script type="module" src="./app.js?v=10"></script>
+  <script type="module" src="./app.js?v=11"></script>
 </body>
 </html>
