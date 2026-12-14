@@ -1,0 +1,18 @@
+name: Goongdy Company Autonomous Heartbeat
+
+on:
+  schedule:
+    # 한국시간(KST, UTC+9) 기준 평일(월~금) 09:00, 11:00, 14:00, 16:00 자동 실행
+    - cron: '0 0,2,5,7 * * 1-5'
+  workflow_dispatch: # 깃허브 Actions 탭에서 수동 즉시 테스트용
+
+jobs:
+  trigger-heartbeat:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Call Supabase Company Heartbeat
+        run: |
+          curl -X POST "${{ secrets.SUPABASE_URL }}/functions/v1/company-heartbeat" \
+            -H "Authorization: Bearer ${{ secrets.SUPABASE_SERVICE_ROLE_KEY }}" \
+            -H "Content-Type: application/json" \
+            -d '{"source": "github_actions"}'
