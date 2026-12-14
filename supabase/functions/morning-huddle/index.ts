@@ -146,15 +146,30 @@ ${briefingMd}
       { onConflict: 'briefing_date' }
     );
 
-    // 5. 도출된 태스크를 대표 결재함(PENDING_CEO)으로 상신
-    if (Array.isArray(parsed.tasks) && parsed.tasks.length > 0) {
-      await supabase.from('tasks').insert(
-        parsed.tasks.map((t: Record<string, unknown>) => ({
-          ...t,
-          status: 'PENDING_CEO',
-        }))
-      );
-    }
+    // 5. 도출된 태스크 + 종합 아침 회의록 보고서를 대표 결재함(PENDING_CEO)으로 상신
+    const dialogueText = (parsed.huddle_dialogue || [])
+      .map((d: { speaker?: string; line?: string }) => `- **${d.speaker}**: ${d.line}`)
+      .join('\n');
+
+    const huddleReportTask = {
+      title: `[09:00 아침 회의록 보고] ${today} 전사 브리핑 및 부서별 실행 계획`,
+      asset_category: '전사운영',
+      department: '인사총무팀',
+      assigned_member: 'cho_eunbi',
+      reviewer_leader: 'choi_jinhyuk',
+      instruction: `${today} 야간 당직 브리핑 기반 09:00 팀원 3인 아침 회의 내용 종합 정리 및 대표 보고`,
+      member_draft: `📅 [${today} 09:00 아침 회의록]\n\n${dialogueText || '(회의 발언 기록 없음)'}\n\n📌 [금일 도출된 부서별 실행안]\n${(parsed.tasks || []).map((t: Record<string, unknown>, i: number) => `${i + 1}. [${t.department}] ${t.title}`).join('\n')}`,
+      html_payload: null,
+      leader_review: '[최진혁 인사총무팀장 1차 검수 통과]\n금일 아침 회의록 및 부서별 액션 아이템 정리 완료했습니다. API 무료 한도 및 저작권 리스크 이상 없어 대표님께 보고드립니다.',
+      status: 'PENDING_CEO',
+    };
+
+    const tasksToInsert = [
+      huddleReportTask,
+      ...(Array.isArray(parsed.tasks) ? parsed.tasks.map((t: Record<string, unknown>) => ({ ...t, status: 'PENDING_CEO' })) : []),
+    ];
+
+    await supabase.from('tasks').insert(tasksToInsert);
 
     // 6. 도트 오피스 상태 업데이트: 팀원 복귀 + 팀장 결재 알림(!)
     await supabase

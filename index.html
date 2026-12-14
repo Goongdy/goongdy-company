@@ -49,16 +49,28 @@
         </div>
       </div>
 
+      <!-- CCTV 부서 확대 선택 바 -->
+      <div class="cctv-bar" id="cctvBar">
+        <button class="cctv-btn active" data-room="">🗺️ 전체 뷰</button>
+        <button class="cctv-btn" data-room="marketing">📹 마케팅실</button>
+        <button class="cctv-btn" data-room="business">📹 비즈니스실</button>
+        <button class="cctv-btn" data-room="hr">📹 인사총무/당직</button>
+        <button class="cctv-btn" data-room="meeting">📹 회의실</button>
+        <button class="cctv-btn" data-room="ceo">📹 대표실</button>
+        <button class="cctv-btn" data-room="lounge">📹 휴게실</button>
+        <button class="cctv-btn" data-room="lobby">📹 경비초소</button>
+      </div>
+
       <div class="canvas-wrapper">
         <canvas id="officeCanvas" width="920" height="580"></canvas>
       </div>
 
-      <!-- 실시간 직원 8인 상태 보드 -->
+      <!-- 실시간 직원 8인 상태 보드 (부서별 묶음) -->
       <div class="section-header">
-        <h2>👥 실시간 임직원 8인 현황</h2>
-        <span class="hint">캐릭터를 클릭하면 상세 프로필과 말풍선을 확인할 수 있습니다.</span>
+        <h2>👥 부서별 실시간 임직원 현황</h2>
+        <span class="hint">사무실 구역을 터치하거나 위 CCTV 버튼을 누르면 확대됩니다. (모바일 좌우 스크롤 가능)</span>
       </div>
-      <div id="staffGrid" class="staff-grid"></div>
+      <div id="staffGrid" class="dept-groups"></div>
 
       <!-- 보안 경비원 블랙박스 로그 (대표 전용) -->
       <div class="card ceo-only" style="margin-top: 16px;">
@@ -86,22 +98,27 @@
     <!-- TAB 3: 💬 지시 & 논의 (대표 전용) -->
     <section id="tab-chat" class="tab-panel ceo-only">
       <div class="chat-layout">
-        <!-- 좌측: 팀장/나이사 선택 + 뉴스 4단계 분류기 -->
+        <!-- 좌측: 팀장 3인 선택 + 뉴스 기록함 -->
         <aside class="chat-sidebar">
-          <h3>💬 1:1 논의 대상</h3>
+          <h3>💬 1:1 팀장 논의 (API 연동)</h3>
           <div id="chatTargets" class="target-list">
-            <button class="target-btn active" data-target="coo_naisa">🧠 나이사 (COO / CD)</button>
-            <button class="target-btn" data-target="kang_siwoo">📣 강시우 (마케팅팀장)</button>
+            <button class="target-btn active" data-target="kang_siwoo">📣 강시우 (마케팅팀장)</button>
             <button class="target-btn" data-target="han_doyoon">💼 한도윤 (비즈니스팀장)</button>
             <button class="target-btn" data-target="choi_jinhyuk">🛡️ 최진혁 (인사총무팀장)</button>
           </div>
 
           <div class="card news-triage-box">
-            <h4>📰 나이사 직통 뉴스 4단계 분류</h4>
-            <p class="hint">이윤 추구 기준으로 바로적용 / 추후 / 참고 / 폐기 분류</p>
+            <h4>📰 뉴스·이슈 기록 (나이사 논의 결과)</h4>
+            <p class="hint">나이사(개인 제미나이)와 논의한 결과를 등급별로 저장합니다. (API 미소모)</p>
             <input id="newsTitleInput" type="text" placeholder="뉴스/이슈 제목" />
-            <textarea id="newsContentInput" rows="3" placeholder="뉴스 내용이나 링크 요약을 붙여넣으세요..."></textarea>
-            <button id="triageNewsBtn" class="btn btn-sm btn-primary" style="width:100%;">🧠 나이사 4단계 분류 실행</button>
+            <select id="newsTierSelect">
+              <option value="IMMEDIATE">🟢 바로적용 (이번 주 실행)</option>
+              <option value="LATER">🟡 추후 적용 (백로그)</option>
+              <option value="REFERENCE">⚪ 참고 (동향 파악)</option>
+              <option value="DISCARD">🔴 버릴것 (폐기)</option>
+            </select>
+            <textarea id="newsContentInput" rows="3" placeholder="핵심 요약 및 실행 방향을 기록하세요..."></textarea>
+            <button id="triageNewsBtn" class="btn btn-sm btn-primary" style="width:100%;">💾 뉴스 분류 저장</button>
             <div id="newsTriageList" class="triage-list"></div>
           </div>
         </aside>
@@ -109,7 +126,7 @@
         <!-- 우측: 채팅창 & 업무 지시 전환 -->
         <div class="chat-main">
           <div class="chat-main-header">
-            <strong id="activeChatTitle">🧠 나이사 (COO / CD)</strong>
+            <strong id="activeChatTitle">📣 강시우 (마케팅팀장)</strong>
             <button id="convertTaskBtn" class="btn btn-sm btn-accent">📌 업무 지시로 전환</button>
           </div>
           <div id="chatMessages" class="chat-messages"></div>
@@ -148,6 +165,13 @@
             <div class="asset-item tier1"><span class="tag">1군</span><strong>25Hz (청춘밴드)</strong><span>마케팅팀 · 5인 페르소나 인스타 Meta API</span></div>
             <div class="asset-item tier2"><span class="tag">2군</span><strong>궁디스튜디오 / 프롬프트 / AI마스터링</strong><span>비즈니스팀 · UX/BM 개선 & 뮤즈 연계</span></div>
             <div class="asset-item tier2"><span class="tag">2군</span><strong>월급관리 프로그램</strong><span>비즈니스팀 · 가이드 & 기능 개선 제안</span></div>
+          </div>
+
+          <div class="card-header" style="margin-top: 18px;">
+            <h3>☀️ 최근 09:00 아침 회의록 요약</h3>
+          </div>
+          <div id="huddleLogView" class="log-list">
+            <p class="hint">아침 회의가 실행되면 팀원 3인(윤하늘·오지훈·조은비)의 회의록이 여기에 기록되고 [보고 & 결재] 탭에도 보고됩니다.</p>
           </div>
 
           <div class="card-header" style="margin-top: 18px;">

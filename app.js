@@ -20,9 +20,9 @@ const state = {
   guestPasses: [],
   newsTriage: [],
   activeReportFilter: 'PENDING_CEO',
-  activeChatTarget: 'coo_naisa',
+  activeChatTarget: 'kang_siwoo',
+  huddleLogs: [],
   chatHistory: {
-    coo_naisa: [{ sender: 'ai', message: '대표님, 나이사(COO/CD)입니다. 이윤 추구 관점에서 오늘의 핵심 이슈나 기획을 함께 검증해 드리겠습니다.' }],
     kang_siwoo: [{ sender: 'ai', message: '대표님, 마케팅팀장 강시우입니다. 25Hz와 「귀신은 과학이다」 유입·전환 기획 논의를 시작할까요?' }],
     han_doyoon: [{ sender: 'ai', message: '대표님, 비즈니스팀장 한도윤입니다. 음악왕 출시 및 차기작/웹서비스 수익화 방향을 말씀해 주세요.' }],
     choi_jinhyuk: [{ sender: 'ai', message: '대표님, 인사총무팀장 최진혁입니다. API 무료 한도, 저작권, 일정 통제 현황 보고드릴 준비가 되어 있습니다.' }],
@@ -30,7 +30,6 @@ const state = {
 };
 
 const TARGET_LABELS = {
-  coo_naisa: '🧠 나이사 (COO / CD)',
   kang_siwoo: '📣 강시우 (마케팅팀장)',
   han_doyoon: '💼 한도윤 (비즈니스팀장)',
   choi_jinhyuk: '🛡️ 최진혁 (인사총무팀장)',
@@ -45,6 +44,15 @@ async function init() {
   officeCanvas = new GoongdyOfficeCanvas(document.getElementById('officeCanvas'), {
     onSelectStaff: (staff) => {
       showToast(`${staff.name} (${staff.position_title}): "${staff.bubble_text || '대기 중'}"`);
+    },
+    onZoomChange: (room) => {
+      const roomId = room ? room.id : '';
+      document.querySelectorAll('#cctvBar .cctv-btn').forEach((btn) => {
+        btn.classList.toggle('active', btn.dataset.room === roomId);
+      });
+      if (room) {
+        showToast(`📹 CCTV ${room.cam} 확대: ${room.label} (다시 클릭하면 전체 뷰)`);
+      }
     },
   });
   officeCanvas.start();
@@ -136,12 +144,13 @@ async function fetchLiveData() {
   if (staff) state.staff = staff;
 
   if (state.user && !state.guestName) {
-    const [tasksRes, logsRes, passesRes, newsRes, booksRes] = await Promise.all([
+    const [tasksRes, logsRes, passesRes, newsRes, booksRes, briefingsRes] = await Promise.all([
       state.supabase.from('tasks').select('*').order('created_at', { ascending: false }).limit(50),
       state.supabase.from('security_logs').select('*').order('created_at', { ascending: false }).limit(30),
       state.supabase.from('guest_passes').select('*').order('created_at', { ascending: false }),
       state.supabase.from('news_triage').select('*').order('created_at', { ascending: false }).limit(20),
       state.supabase.from('book_manuscripts').select('*').order('chapter_num', { ascending: true }),
+      state.supabase.from('daily_briefings').select('*').order('briefing_date', { ascending: false }).limit(5),
     ]);
 
     if (tasksRes.data) state.tasks = tasksRes.data;
@@ -149,6 +158,10 @@ async function fetchLiveData() {
     if (passesRes.data) state.guestPasses = passesRes.data;
     if (newsRes.data) state.newsTriage = newsRes.data;
     if (booksRes.data) renderManuscripts(booksRes.data);
+    if (briefingsRes.data) {
+      state.huddleLogs = briefingsRes.data;
+      renderHuddleLogs();
+    }
   }
 
   renderAll();
@@ -180,18 +193,61 @@ function renderAll() {
 
 function renderStaffGrid() {
   const container = document.getElementById('staffGrid');
-  container.innerHTML = state.staff
-    .map(
-      (s) => `
-      <div class="staff-card">
-        <div class="staff-card-top">
-          <strong>${s.name} <small style="color:#94a3b8">${s.position_title}</small></strong>
-          <span class="status-pill status-${s.status}">${s.status}</span>
+  const groups = [
+    { title: '📣 마케팅팀', roomId: 'marketing', match: (s) => s.department === '마케팅팀' },
+    { title: '💼 비즈니스팀', roomId: 'business', match: (s) => s.department === '비즈니스팀' },
+    { title: '🛡️ 인사총무팀', roomId: 'hr', match: (s) => s.department === '인사총무팀' },
+    { title: '🌙 특수 운영 (야간당직 · 보안)', roomId: 'lobby', match: (s) => s.role === 'night_watch' || s.role === 'security' },
+  ];
+
+  container.innerHTML = groups
+    .map((g) => {
+      const members = state.staff.filter(g.match);
+      return `
+      <div class="dept-box">
+        <div class="dept-box-header">
+          <span>${g.title} (${members.length}명)</span>
+          <button class="btn btn-sm btn-outline dept-zoom-btn" data-room="${g.roomId}">📹 CCTV 확대</button>
         </div>
-        <div style="font-size:11px;color:#94a3b8;">${s.department} · ${s.engine}</div>
-        <div class="staff-bubble-preview">💬 ${escapeHtml(s.bubble_text || '대기 중')}</div>
-      </div>`
-    )
+        <div class="dept-box-members">
+          ${members
+            .map(
+              (s) => `
+              <div class="staff-card">
+                <div class="staff-card-top">
+                  <strong>${s.name} <small style="color:#94a3b8">${s.position_title}</small></strong>
+                  <span class="status-pill status-${s.status}">${s.status}</span>
+                </div>
+                <div style="font-size:11px;color:#94a3b8;">${s.engine}</div>
+                <div class="staff-bubble-preview">💬 ${escapeHtml(s.bubble_text || '대기 중')}</div>
+              </div>`
+            )
+            .join('')}
+        </div>
+      </div>`;
+    })
+    .join('');
+
+  container.querySelectorAll('.dept-zoom-btn').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      officeCanvas.zoomToRoom(btn.dataset.room);
+      document.getElementById('officeCanvas').scrollIntoView({ behavior: 'smooth', block: 'center' });
+    });
+  });
+}
+
+function renderHuddleLogs() {
+  const el = document.getElementById('huddleLogView');
+  if (!el) return;
+  if (!state.huddleLogs.length) return;
+
+  el.innerHTML = state.huddleLogs
+    .map((b) => {
+      const lines = Array.isArray(b.morning_huddle_log)
+        ? b.morning_huddle_log.map((d) => `• <strong>${escapeHtml(d.speaker)}</strong>: ${escapeHtml(d.line)}`).join('<br/>')
+        : '회의록 없음';
+      return `<div class="log-item"><strong>📅 ${b.briefing_date} 아침 회의록</strong><br/>${lines}</div>`;
+    })
     .join('');
 }
 
@@ -464,6 +520,13 @@ function bindNavigation() {
     });
   });
 
+  document.querySelectorAll('#cctvBar .cctv-btn').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      const roomId = btn.dataset.room || null;
+      officeCanvas.zoomToRoom(roomId);
+    });
+  });
+
   document.querySelectorAll('#chatTargets .target-btn').forEach((btn) => {
     btn.addEventListener('click', () => {
       document.querySelectorAll('#chatTargets .target-btn').forEach((b) => b.classList.remove('active'));
@@ -538,11 +601,12 @@ function bindActions() {
     }
 
     showToast('☀️ 아침 회의 Edge Function(1회 통합 호출)을 실행 중입니다...');
-    const { error } = await state.supabase.functions.invoke('morning-huddle', { body: {} });
-    if (error) {
-      showToast('⚠️ 아침 회의 호출 오류: Edge Function 배포 및 Secrets를 확인하세요.');
+    const { data, error } = await state.supabase.functions.invoke('morning-huddle', { body: {} });
+    if (error || data?.error) {
+      const detail = data?.error || error?.message || '알 수 없는 오류';
+      showToast(`⚠️ 아침 회의 실패: ${detail}`);
     } else {
-      showToast('✅ 아침 회의 완료! 부서별 초안이 생성되었습니다.');
+      showToast('✅ 아침 회의 완료! 회의록 및 부서별 보고서가 [보고 & 결재] 탭에 상신되었습니다.');
       await fetchLiveData();
     }
   });
@@ -606,40 +670,51 @@ function bindActions() {
     const { data, error } = await state.supabase.functions.invoke('ai-orchestrator', {
       body: { action: 'chat', target_staff_id: target, message: text },
     });
-    state.chatHistory[target].push({
-      sender: 'ai',
-      message: error ? '⚠️ AI 응답 호출에 실패했습니다.' : data.reply,
-    });
+    if (error || data?.error) {
+      const detail = data?.error || error?.message || '응답 없음';
+      state.chatHistory[target].push({
+        sender: 'ai',
+        message: `⚠️ AI 응답 호출 실패\n[원인] ${detail}\n\n💡 체크: ① 대표 로그인 여부 ② Supabase Edge Functions에 'ai-orchestrator' 배포 여부 ③ Secrets의 GEMINI_API_KEY가 AIzaSy... 형식인지 확인해 주세요.`,
+      });
+    } else {
+      state.chatHistory[target].push({
+        sender: 'ai',
+        message: data.reply,
+      });
+    }
     renderChatMessages();
   });
 
-  // 뉴스 4단계 분류 (나이사 직통)
+  // 뉴스·이슈 기록 저장 (나이사 논의 결과 수동 기록 — API 미소모)
   document.getElementById('triageNewsBtn').addEventListener('click', async () => {
     const title = document.getElementById('newsTitleInput').value.trim();
+    const tier = document.getElementById('newsTierSelect').value;
     const content = document.getElementById('newsContentInput').value.trim();
     if (!title || !content) return showToast('뉴스 제목과 내용을 입력해 주세요.');
 
-    if (state.isDemo) {
-      state.newsTriage.unshift({
-        id: 'nt-' + Date.now(),
-        title,
-        tier: 'IMMEDIATE',
-        coo_analysis: '[나이사 COO 미리보기] 🟢 바로적용 — 핵심 자산 트래픽 전환에 즉시 활용 가능합니다.',
-      });
-      document.getElementById('newsTitleInput').value = '';
-      document.getElementById('newsContentInput').value = '';
-      renderNewsTriage();
-      showToast('🧠 나이사 4단계 분류 완료!');
-      return;
-    }
+    const tierPrefix = {
+      IMMEDIATE: '🟢 바로적용',
+      LATER: '🟡 추후 적용',
+      REFERENCE: '⚪ 참고',
+      DISCARD: '🔴 버릴것',
+    }[tier];
+    const analysis = `[나이사 논의 기록] ${tierPrefix} — ${content}`;
 
-    showToast('🧠 나이사(COO)가 이윤 추구 기준으로 뉴스를 분석 중입니다...');
-    await state.supabase.functions.invoke('ai-orchestrator', {
-      body: { action: 'news_triage', title, content },
-    });
+    if (state.isDemo) {
+      state.newsTriage.unshift({ id: 'nt-' + Date.now(), title, tier, coo_analysis: analysis });
+      renderNewsTriage();
+    } else {
+      await state.supabase.from('news_triage').insert({
+        title,
+        raw_content: content,
+        tier,
+        coo_analysis: analysis,
+      });
+      await fetchLiveData();
+    }
     document.getElementById('newsTitleInput').value = '';
     document.getElementById('newsContentInput').value = '';
-    await fetchLiveData();
+    showToast(`💾 뉴스가 [${tierPrefix}] 등급으로 저장되었습니다!`);
   });
 
   // 신규 업무 지시 하달
