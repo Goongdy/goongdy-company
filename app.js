@@ -19,6 +19,7 @@ const state = {
   securityLogs: [],
   guestPasses: [],
   newsTriage: [],
+  companyAssets: [],
   activeReportFilter: 'PENDING_CEO',
   activeChatTarget: 'kang_siwoo',
   huddleLogs: [],
@@ -84,6 +85,7 @@ async function init() {
     state.securityLogs = structuredClone(DEMO_DATA.securityLogs);
     state.guestPasses = structuredClone(DEMO_DATA.guestPasses);
     state.newsTriage = structuredClone(DEMO_DATA.newsTriage);
+    state.companyAssets = structuredClone(DEMO_DATA.companyAssets);
 
     if (guestCode) {
       activateGuestMode(guestCode === 'GOONGDY-VIP' ? '테스트 손님' : `방문자(${guestCode})`);
@@ -144,7 +146,7 @@ async function fetchLiveData() {
   if (staff) state.staff = staff;
 
   if (state.user && !state.guestName) {
-    const [tasksRes, logsRes, passesRes, newsRes, booksRes, briefingsRes, chatsRes] = await Promise.all([
+    const [tasksRes, logsRes, passesRes, newsRes, booksRes, briefingsRes, chatsRes, assetsRes] = await Promise.all([
       state.supabase.from('tasks').select('*').order('created_at', { ascending: false }).limit(50),
       state.supabase.from('security_logs').select('*').order('created_at', { ascending: false }).limit(30),
       state.supabase.from('guest_passes').select('*').order('created_at', { ascending: false }),
@@ -152,6 +154,7 @@ async function fetchLiveData() {
       state.supabase.from('book_manuscripts').select('*').order('chapter_num', { ascending: true }),
       state.supabase.from('daily_briefings').select('*').order('briefing_date', { ascending: false }).limit(5),
       state.supabase.from('chat_messages').select('target_staff_id, sender, message, created_at').order('created_at', { ascending: true }).limit(150),
+      state.supabase.from('company_assets').select('*').order('priority', { ascending: true }),
     ]);
 
     if (tasksRes.data) state.tasks = tasksRes.data;
@@ -159,6 +162,7 @@ async function fetchLiveData() {
     if (passesRes.data) state.guestPasses = passesRes.data;
     if (newsRes.data) state.newsTriage = newsRes.data;
     if (booksRes.data) renderManuscripts(booksRes.data);
+    if (assetsRes.data) state.companyAssets = assetsRes.data;
     if (briefingsRes.data) {
       state.huddleLogs = briefingsRes.data;
       renderHuddleLogs();
@@ -203,6 +207,7 @@ function renderAll() {
   renderChatMessages();
   renderNewsTriage();
   renderGuestPasses();
+  renderCompanyAssets();
 }
 
 function renderStaffGrid() {
@@ -337,9 +342,10 @@ function renderReports() {
             : ''
         }
         <div class="report-actions">
+          <button class="btn btn-sm btn-primary open-artifact-btn" data-id="${t.id}">📄 산출물 크게 보기 / 다운로드</button>
           ${
             t.html_payload
-              ? `<button class="btn btn-sm btn-outline copy-html-btn" data-id="${t.id}">📋 HTML 원클릭 복사 (블로그/티스토리)</button>`
+              ? `<button class="btn btn-sm btn-outline copy-html-btn" data-id="${t.id}">📋 HTML 원클릭 복사</button>`
               : ''
           }
           ${
@@ -352,6 +358,13 @@ function renderReports() {
       </article>`
     )
     .join('');
+
+  container.querySelectorAll('.open-artifact-btn').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      const task = state.tasks.find((t) => t.id === btn.dataset.id);
+      if (task) openArtifactViewerFromTask(task);
+    });
+  });
 
   container.querySelectorAll('.copy-html-btn').forEach((btn) => {
     btn.addEventListener('click', () => {
@@ -413,8 +426,35 @@ function renderChatMessages() {
   const list = state.chatHistory[state.activeChatTarget] || [];
   const box = document.getElementById('chatMessages');
   box.innerHTML = list
-    .map((m) => `<div class="msg ${m.sender}">${m.sender === 'ai' ? renderMarkdown(m.message) : escapeHtml(m.message)}</div>`)
+    .map((m, idx) => {
+      if (m.sender === 'ai') {
+        return `<div class="msg ai">
+          <div>${renderMarkdown(m.message)}</div>
+          <div class="msg-actions">
+            <button type="button" class="btn btn-sm btn-outline open-chat-artifact-btn" data-idx="${idx}">📄 크게 보기 / 다운로드</button>
+          </div>
+        </div>`;
+      }
+      return `<div class="msg ceo">${escapeHtml(m.message)}</div>`;
+    })
     .join('');
+
+  box.querySelectorAll('.open-chat-artifact-btn').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      const item = list[Number(btn.dataset.idx)];
+      if (!item) return;
+      const htmlMatch = item.message.match(/```html\s*([\s\S]*?)```/i);
+      const extractedHtml = htmlMatch ? htmlMatch[1].trim() : null;
+      openArtifactViewer({
+        title: `${TARGET_LABELS[state.activeChatTarget] || 'AI'} 답변 산출물`,
+        deliverable_type: extractedHtml ? 'HTML' : 'TEXT',
+        text: item.message,
+        html: extractedHtml,
+        media_urls: [],
+        file_name: `${state.activeChatTarget}_산출물.${extractedHtml ? 'html' : 'md'}`,
+      });
+    });
+  });
   box.scrollTop = box.scrollHeight;
 }
 
@@ -795,6 +835,290 @@ function bindActions() {
   });
 
   document.getElementById('refreshBriefingsBtn').addEventListener('click', loadBriefingArchive);
+
+  // 사내 자산 마스터북 URL 행 추가 및 저장
+  document.getElementById('addAssetUrlBtn').addEventListener('click', () => {
+    appendAssetUrlRow('', '');
+  });
+
+  document.getElementById('assetForm').addEventListener('submit', async (e) => {
+    e.preventDefault();
+    const id = document.getElementById('assetEditId').value;
+    const status = document.getElementById('assetEditStatus').value;
+    const core_facts = document.getElementById('assetEditFacts').value.trim();
+    const missing_info = document.getElementById('assetEditMissing').value.trim() || null;
+
+    const urls = [];
+    document.querySelectorAll('#assetUrlRows .url-row').forEach((row) => {
+      const label = row.querySelector('.url-label').value.trim();
+      const url = row.querySelector('.url-href').value.trim();
+      if (url) urls.push({ label: label || '링크', url });
+    });
+
+    if (state.isDemo) {
+      const target = state.companyAssets.find((a) => a.id === id);
+      if (target) Object.assign(target, { status, core_facts, missing_info, urls });
+      renderCompanyAssets();
+    } else {
+      const { error } = await state.supabase
+        .from('company_assets')
+        .update({ status, core_facts, missing_info, urls, updated_at: new Date().toISOString() })
+        .eq('id', id);
+      if (error) {
+        showToast(`⚠️ 저장 실패: ${error.message}`);
+        return;
+      }
+      await fetchLiveData();
+    }
+
+    document.getElementById('assetModal').classList.add('hidden');
+    showToast('💾 사내 자산 마스터북이 저장되었습니다! 이제 모든 AI 직원이 즉시 반영합니다.');
+  });
+}
+
+// ============================================================================
+// 사내 자산 마스터북 UI (company_assets)
+// ============================================================================
+function renderCompanyAssets() {
+  const el = document.getElementById('assetMasterbookList');
+  if (!el) return;
+  if (!state.companyAssets.length) {
+    el.innerHTML = '<p class="hint">Supabase SQL Editor에서 <code>supabase/company_assets.sql</code>을 실행하면 사내 자산 마스터북이 표시됩니다.</p>';
+    return;
+  }
+
+  el.innerHTML = state.companyAssets
+    .map((a) => {
+      const urlsHtml = Array.isArray(a.urls) && a.urls.length
+        ? `<div class="asset-urls">${a.urls.map((u) => `<a class="url-chip" href="${escapeHtml(u.url)}" target="_blank" rel="noopener" onclick="event.stopPropagation()">🔗 ${escapeHtml(u.label)}</a>`).join('')}</div>`
+        : '';
+      const missingHtml = a.missing_info
+        ? `<div class="asset-missing">⚠️ 미등록 (역질문 대상): ${escapeHtml(a.missing_info)}</div>`
+        : '';
+      return `
+      <div class="asset-card" data-asset-id="${a.id}">
+        <div class="asset-card-top">
+          <div>
+            <span class="tag-pill">${escapeHtml(a.priority)}</span>
+            <strong>${escapeHtml(a.name)}</strong>
+            <small style="color:#94a3b8;">(${escapeHtml(a.department)})</small>
+          </div>
+          <span class="status-pill status-WORKING">${escapeHtml(a.status)}</span>
+        </div>
+        <div class="asset-facts">${escapeHtml(a.core_facts)}</div>
+        ${urlsHtml}
+        ${missingHtml}
+      </div>`;
+    })
+    .join('');
+
+  el.querySelectorAll('.asset-card').forEach((card) => {
+    card.addEventListener('click', () => {
+      const asset = state.companyAssets.find((x) => x.id === card.dataset.assetId);
+      if (asset) openAssetModal(asset);
+    });
+  });
+}
+
+function openAssetModal(asset) {
+  document.getElementById('assetModalTitle').textContent = `🗂️ ${asset.name} — 마스터북 편집`;
+  document.getElementById('assetEditId').value = asset.id;
+  document.getElementById('assetEditStatus').value = asset.status;
+  document.getElementById('assetEditFacts').value = asset.core_facts || '';
+  document.getElementById('assetEditMissing').value = asset.missing_info || '';
+
+  const rowsEl = document.getElementById('assetUrlRows');
+  rowsEl.innerHTML = '';
+  const urls = Array.isArray(asset.urls) ? asset.urls : [];
+  if (urls.length) {
+    urls.forEach((u) => appendAssetUrlRow(u.label, u.url));
+  } else {
+    appendAssetUrlRow('', '');
+  }
+  document.getElementById('assetModal').classList.remove('hidden');
+}
+
+function appendAssetUrlRow(label = '', url = '') {
+  const rowsEl = document.getElementById('assetUrlRows');
+  const row = document.createElement('div');
+  row.className = 'url-row';
+  row.innerHTML = `
+    <input type="text" class="url-label" placeholder="이름(예: 교보문고)" value="${escapeHtml(label)}" />
+    <input type="url" class="url-href" placeholder="https://..." value="${escapeHtml(url)}" />
+    <button type="button" class="btn btn-sm btn-danger remove-url-btn">✕</button>
+  `;
+  row.querySelector('.remove-url-btn').addEventListener('click', () => row.remove());
+  rowsEl.appendChild(row);
+}
+
+// ============================================================================
+// 산출물 전용 상세 뷰어 모달 (TEXT / HTML / IMAGE / MIXED)
+// ============================================================================
+function openArtifactViewerFromTask(task) {
+  const hasHtml = Boolean(task.html_payload);
+  const media = Array.isArray(task.media_urls) ? task.media_urls : [];
+  let type = task.deliverable_type || 'TEXT';
+  if (media.length && (hasHtml || task.member_draft)) type = 'MIXED';
+  else if (media.length) type = 'IMAGE';
+  else if (hasHtml) type = 'HTML';
+
+  openArtifactViewer({
+    taskId: task.id,
+    taskStatus: task.status,
+    title: task.title,
+    deliverable_type: type,
+    text: task.member_draft || '',
+    leaderReview: task.leader_review || '',
+    html: task.html_payload || null,
+    media_urls: media,
+    file_name: task.file_name || `${task.asset_category || 'goongdy'}_산출물.${hasHtml ? 'html' : 'md'}`,
+  });
+}
+
+function openArtifactViewer(artifact) {
+  const modal = document.getElementById('artifactModal');
+  const badge = document.getElementById('artifactTypeBadge');
+  const titleEl = document.getElementById('artifactTitle');
+  const subTabs = document.getElementById('artifactSubTabs');
+  const bodyEl = document.getElementById('artifactBody');
+  const footerEl = document.getElementById('artifactFooter');
+
+  const type = artifact.deliverable_type || 'TEXT';
+  badge.textContent = type;
+  titleEl.textContent = artifact.title || '산출물 상세 뷰어';
+
+  const hasHtml = Boolean(artifact.html);
+  const media = Array.isArray(artifact.media_urls) ? artifact.media_urls : [];
+
+  subTabs.classList.toggle('hidden', !hasHtml);
+  let activeView = hasHtml ? 'preview' : 'text';
+
+  const renderBody = () => {
+    let mediaHtml = '';
+    if (media.length) {
+      mediaHtml = `<div class="media-grid">
+        ${media
+          .map(
+            (m, i) => `
+          <div class="media-card">
+            <img src="${escapeHtml(m.url)}" alt="${escapeHtml(m.caption || '이미지')}" data-media-idx="${i}" />
+            <div class="media-card-body">
+              <strong>${escapeHtml(m.caption || `이미지 #${i + 1}`)}</strong>
+              ${m.prompt ? `<p class="hint">프롬프트: ${escapeHtml(m.prompt)}</p>` : ''}
+              <div style="display:flex;gap:6px;flex-wrap:wrap;">
+                <a class="btn btn-sm btn-outline" href="${escapeHtml(m.url)}" download="goongdy_image_${i + 1}.png" target="_blank" rel="noopener">⬇️ 이미지 저장</a>
+                ${m.prompt ? `<button type="button" class="btn btn-sm btn-outline copy-prompt-btn" data-idx="${i}">📋 프롬프트 복사</button>` : ''}
+              </div>
+            </div>
+          </div>`
+          )
+          .join('')}
+      </div>`;
+    }
+
+    let mainContent = '';
+    if (hasHtml && activeView === 'preview') {
+      mainContent = `<div class="html-preview-frame">${artifact.html}</div>`;
+    } else if (hasHtml && activeView === 'html') {
+      mainContent = `<pre class="md-pre"><code>${escapeHtml(artifact.html)}</code></pre>`;
+    } else {
+      const reviewBlock = artifact.leaderReview
+        ? `<div class="md-quote"><strong>✅ 팀장 1차 검수 의견</strong><br/>${renderMarkdown(artifact.leaderReview)}</div>`
+        : '';
+      mainContent = `${reviewBlock}<div>${renderMarkdown(artifact.text || '(본문 없음)')}</div>`;
+    }
+
+    bodyEl.innerHTML = mediaHtml + mainContent;
+
+    bodyEl.querySelectorAll('.media-card img').forEach((img) => {
+      img.addEventListener('click', () => {
+        const m = media[Number(img.dataset.mediaIdx)];
+        if (!m) return;
+        document.getElementById('lightboxImg').src = m.url;
+        document.getElementById('lightboxCaption').textContent = m.caption || m.prompt || '';
+        document.getElementById('imageLightbox').classList.remove('hidden');
+      });
+    });
+
+    bodyEl.querySelectorAll('.copy-prompt-btn').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const m = media[Number(btn.dataset.idx)];
+        if (m?.prompt) {
+          navigator.clipboard.writeText(m.prompt);
+          showToast('📋 이미지 프롬프트가 복사되었습니다!');
+        }
+      });
+    });
+  };
+
+  subTabs.querySelectorAll('.chip').forEach((chip) => {
+    chip.classList.toggle('active', chip.dataset.view === activeView);
+    chip.onclick = () => {
+      activeView = chip.dataset.view;
+      subTabs.querySelectorAll('.chip').forEach((c) => c.classList.toggle('active', c.dataset.view === activeView));
+      renderBody();
+    };
+  });
+
+  // 하단 1클릭 액션 버튼 구성
+  const buttons = [];
+  if (artifact.text) {
+    buttons.push(`<button type="button" class="btn btn-sm btn-outline" id="artCopyText">📋 텍스트 복사</button>`);
+    buttons.push(`<button type="button" class="btn btn-sm btn-outline" id="artDownloadMd">⬇️ .md 다운로드</button>`);
+  }
+  if (hasHtml) {
+    buttons.push(`<button type="button" class="btn btn-sm btn-primary" id="artCopyHtml">📋 완성형 HTML 복사</button>`);
+    buttons.push(`<button type="button" class="btn btn-sm btn-outline" id="artDownloadHtml">⬇️ .html 다운로드</button>`);
+  }
+  if (artifact.taskId && artifact.taskStatus === 'PENDING_CEO') {
+    buttons.push(`<button type="button" class="btn btn-sm btn-success" id="artApprove">✅ 최종 승인 및 실행</button>`);
+    buttons.push(`<button type="button" class="btn btn-sm btn-danger" id="artReject">↩️ 반려</button>`);
+  }
+  footerEl.innerHTML = buttons.join('');
+
+  footerEl.querySelector('#artCopyText')?.addEventListener('click', () => {
+    navigator.clipboard.writeText(artifact.text);
+    showToast('📋 텍스트가 클립보드에 복사되었습니다!');
+  });
+  footerEl.querySelector('#artDownloadMd')?.addEventListener('click', () => {
+    const fname = (artifact.file_name || 'goongdy_output.md').replace(/\.html$/i, '.md');
+    downloadTextFile(fname, artifact.text, 'text/markdown;charset=utf-8');
+  });
+  footerEl.querySelector('#artCopyHtml')?.addEventListener('click', () => {
+    navigator.clipboard.writeText(artifact.html);
+    showToast('📋 완성형 HTML이 클립보드에 복사되었습니다!');
+  });
+  footerEl.querySelector('#artDownloadHtml')?.addEventListener('click', () => {
+    const fname = (artifact.file_name || 'goongdy_post.html').replace(/\.md$/i, '.html');
+    downloadTextFile(fname, artifact.html, 'text/html;charset=utf-8');
+  });
+  footerEl.querySelector('#artApprove')?.addEventListener('click', async () => {
+    modal.classList.add('hidden');
+    await handleDecision(artifact.taskId, 'APPROVED');
+  });
+  footerEl.querySelector('#artReject')?.addEventListener('click', async () => {
+    const reason = prompt('반려 사유 및 수정 지시 사항을 입력하세요:');
+    if (reason !== null) {
+      modal.classList.add('hidden');
+      await handleDecision(artifact.taskId, 'REJECTED', reason);
+    }
+  });
+
+  renderBody();
+  modal.classList.remove('hidden');
+}
+
+function downloadTextFile(filename, content, mimeType) {
+  const blob = new Blob([content], { type: mimeType });
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement('a');
+  a.href = url;
+  a.download = filename;
+  document.body.appendChild(a);
+  a.click();
+  a.remove();
+  URL.revokeObjectURL(url);
+  showToast(`⬇️ ${filename} 다운로드 시작!`);
 }
 
 // ============================================================================
@@ -863,14 +1187,74 @@ function escapeHtml(str) {
 }
 
 function renderMarkdown(str) {
+  let text = String(str || '');
+
+  // 코드블록 임시 치환 (가로 스크롤 지원)
+  const codeBlocks = [];
+  text = text.replace(/```[\w-]*\n([\s\S]*?)```/g, (_, code) => {
+    const idx = codeBlocks.length;
+    codeBlocks.push(`<pre class="md-pre"><code>${escapeHtml(code.trimEnd())}</code></pre>`);
+    return `__CODE_BLOCK_${idx}__`;
+  });
+
+  const lines = text.split('\n');
+  const out = [];
+  let inTable = false;
+  let tableRows = [];
+
+  const flushTable = () => {
+    if (!tableRows.length) return;
+    const header = tableRows[0];
+    const body = tableRows.slice(2); // 구분선(---) 스킵
+    const ths = header.map((c) => `<th>${formatInlineMd(c)}</th>`).join('');
+    const trs = body.map((r) => `<tr>${r.map((c) => `<td>${formatInlineMd(c)}</td>`).join('')}</tr>`).join('');
+    out.push(`<div class="md-table-wrap"><table class="md-table"><thead><tr>${ths}</tr></thead><tbody>${trs}</tbody></table></div>`);
+    tableRows = [];
+    inTable = false;
+  };
+
+  for (const line of lines) {
+    const trimmed = line.trim();
+    if (trimmed.startsWith('|') && trimmed.endsWith('|')) {
+      inTable = true;
+      const cells = trimmed.slice(1, -1).split('|').map((c) => c.trim());
+      tableRows.push(cells);
+      continue;
+    } else if (inTable) {
+      flushTable();
+    }
+
+    if (/^__CODE_BLOCK_\d+__$/.test(trimmed)) {
+      out.push(trimmed);
+    } else if (/^###\s+/.test(trimmed)) {
+      out.push(`<h4 class="md-h">${formatInlineMd(trimmed.replace(/^###\s+/, ''))}</h4>`);
+    } else if (/^##\s+/.test(trimmed)) {
+      out.push(`<h3 class="md-h">${formatInlineMd(trimmed.replace(/^##\s+/, ''))}</h3>`);
+    } else if (/^#\s+/.test(trimmed)) {
+      out.push(`<h3 class="md-h">${formatInlineMd(trimmed.replace(/^#\s+/, ''))}</h3>`);
+    } else if (/^>\s?/.test(trimmed)) {
+      out.push(`<div class="md-quote">${formatInlineMd(trimmed.replace(/^>\s?/, ''))}</div>`);
+    } else if (/^[\*\-]\s+/.test(trimmed)) {
+      out.push(`<div>• ${formatInlineMd(trimmed.replace(/^[\*\-]\s+/, ''))}</div>`);
+    } else if (trimmed === '') {
+      out.push('<div style="height:6px;"></div>');
+    } else {
+      out.push(`<div>${formatInlineMd(line)}</div>`);
+    }
+  }
+  if (inTable) flushTable();
+
+  let html = out.join('');
+  codeBlocks.forEach((block, idx) => {
+    html = html.replace(`__CODE_BLOCK_${idx}__`, block);
+  });
+  return html;
+}
+
+function formatInlineMd(str) {
   let html = escapeHtml(str || '');
-  html = html.replace(/^###\s+(.+)$/gm, '<h4 class="md-h">$1</h4>');
-  html = html.replace(/^##\s+(.+)$/gm, '<h3 class="md-h">$1</h3>');
-  html = html.replace(/^#\s+(.+)$/gm, '<h3 class="md-h">$1</h3>');
   html = html.replace(/\*\*(.+?)\*\*/g, '<strong>$1</strong>');
   html = html.replace(/`([^`]+)`/g, '<code class="md-code">$1</code>');
-  html = html.replace(/^\s*[\*\-]\s+/gm, '• ');
-  html = html.replace(/\n/g, '<br/>');
   return html;
 }
 

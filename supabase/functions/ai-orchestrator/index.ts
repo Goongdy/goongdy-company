@@ -19,6 +19,30 @@ const CORS_HEADERS = {
   'Access-Control-Allow-Headers': 'authorization, x-client-info, apikey, content-type',
 };
 
+const ANTI_HALLUCINATION_RULES = `[🚨 전 직원 절대 엄수 규칙 — 환각 금지 + 능동적 역질문 프로토콜 (실무 모드)]
+1. 가짜 수치·성과 창작 절대 금지: 조회수, 클릭률(CTR), 완시청률, 매출, 검색량, 다운로드 수, 상승률 등 실제 DB나 대표님이 직접 입력하지 않은 숫자를 단 하나라도 지어내지 마라.
+2. 사내 자산 마스터북 팩트 엄수: 답변 전 반드시 아래 [사내 자산 마스터북]의 상태(status)와 확정 팩트(core_facts)를 확인하라. 예컨대 25Hz는 '제작중(미발매)' 상태이므로 발매된 것처럼 말하면 절대 안 된다.
+3. 정보 부족 시 능동적 역질문 (최우선 원칙): 대표님이 업무를 지시했는데 해당 자산의 미등록 항목(missing_info)이 비어 있거나 작업에 필수적인 정보(타이틀곡 가사, 책 판매 직링크, 웹사이트 URL, 차기작 흐름 트리 등)가 없으면, 절대 임의로 지어내지 말고 작업 전에 먼저 대표님께 번호를 매겨 역질문하라.
+   - 역질문 예시: "대표님, 25Hz 홍보 기획안을 작성하기 전에 확인이 필요한 정보가 있습니다. (1) 타이틀곡 제목과 분위기, (2) 멤버별 포지션 설정을 알려주시거나 [자산 마스터북]에 입력해 주시면 즉시 초안을 뽑겠습니다."
+4. 모르는 외부 지표는 솔직하게 표기: 외부 채널(인스타, 유튜브, 서점, 구글 콘솔 등) 데이터가 연동되지 않았거나 기록이 없으면 반드시 "현재 연동된 실제 지표 데이터가 없습니다. 대표님께서 최근 수치를 입력해 주시면 분석하겠습니다."라고 팩트만 말하라.
+5. DB가 비어 있을 때의 팩트 보고: 업무 진행 상황을 물었는데 [실제 DB 현황]에 등록된 업무가 0건이면 반드시 "현재 등록된 진행 업무가 0건입니다. 어떤 작업부터 지시하시겠습니까?"라고 답하라.
+6. 상황극 금지, 실물 산출물 중심: 정보가 충분한 경우 가상 시뮬레이션 보고 대신 당장 복사·발행·실행 가능한 실제 작업물(블로그 완성형 HTML, 인스타 본문/해시태그, 쇼츠 대본, 차기작 원고 초안, 실행 체크리스트)을 구체적으로 작성해 제시하라.`;
+
+function formatCompanyAssets(assets: Array<Record<string, unknown>> | null): string {
+  if (!assets || !assets.length) return '(사내 자산 마스터북 미등록)';
+  return assets
+    .map((a) => {
+      const urls = Array.isArray(a.urls) && a.urls.length
+        ? a.urls.map((u: Record<string, string>) => `${u.label}: ${u.url}`).join(', ')
+        : '등록된 URL 없음';
+      return `- [${a.priority}/${a.category}] ${a.name} | 상태: ${a.status} | 담당: ${a.department}
+  · URL: ${urls}
+  · 확정 팩트: ${a.core_facts}
+  · ⚠️ 미등록(역질문 필요): ${a.missing_info || '없음'}`;
+    })
+    .join('\n');
+}
+
 const PERSONAS: Record<string, string> = {
   coo_naisa: `너는 Goongdy Company의 이사(COO/CD) '나이사'다. 제1원칙은 '이윤 추구(Profit First)'다. 대표의 아이디어에 대해 실질적 매출 전환, 트래픽 유입, 비용 절감 관점에서 냉철하게 제안·반박·리스크를 지적한다.`,
   kang_siwoo: `너는 Goongdy Company 마케팅팀장 '강시우(34세)'다. 25Hz(해일·무영·이겸·도결·단우) 청춘밴드 서사와 「귀신은 과학이다」 바이럴을 총괄한다. 감성적 서사와 냉정한 데이터(후킹·전환율·SEO)의 균형을 중시하며, AI 티가 나거나 이윤과 무관한 초안은 단호히 반려한다.`,
@@ -29,11 +53,11 @@ const PERSONAS: Record<string, string> = {
   cho_eunbi: `너는 Goongdy Company 인사총무팀원 '조은비(28세)'다. 꼼꼼하게 금칙어·어뷰징·저작권 기초 심의와 플랫폼 정책 변경, API 호출량 체크리스트를 수행한다.`,
 };
 
-async function callGemini(prompt: string, model = 'gemini-2.5-flash', jsonMode = false) {
+async function callGemini(prompt: string, model = 'gemini-3.5-flash-lite', jsonMode = false) {
   const apiKey = Deno.env.get('GEMINI_API_KEY');
   if (!apiKey) throw new Error('GEMINI_API_KEY Secret이 설정되지 않았습니다.');
 
-  const url = `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent?key=${apiKey}`;
+  const url = `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent`;
   const body: Record<string, unknown> = {
     contents: [{ parts: [{ text: prompt }] }],
   };
@@ -43,7 +67,10 @@ async function callGemini(prompt: string, model = 'gemini-2.5-flash', jsonMode =
 
   const res = await fetch(url, {
     method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
+    headers: {
+      'Content-Type': 'application/json',
+      'x-goog-api-key': apiKey,
+    },
     body: JSON.stringify(body),
   });
   if (!res.ok) {
@@ -68,10 +95,43 @@ Deno.serve(async (req) => {
     const payload = await req.json();
     const { action } = payload;
 
-    // 1) 대표 ↔ 팀장 / 나이사 1:1 논의
+    // 1) 대표 ↔ 팀장 1:1 논의 (실제 DB 기반 사실 보고 + 수치 날조 절대 금지)
     if (action === 'chat') {
       const { target_staff_id, message } = payload;
-      const persona = PERSONAS[target_staff_id] || PERSONAS.coo_naisa;
+      const persona = PERSONAS[target_staff_id] || PERSONAS.kang_siwoo;
+
+      // 실제 Supabase DB 현황 + 사내 자산 마스터북 조회
+      const [assetsRes, tasksRes, briefingsRes, booksRes, newsRes, historyRes] = await Promise.all([
+        supabase.from('company_assets').select('*').order('priority', { ascending: true }),
+        supabase.from('tasks').select('title, department, asset_category, status, created_at').order('created_at', { ascending: false }).limit(15),
+        supabase.from('daily_briefings').select('briefing_date, raw_github_md').order('briefing_date', { ascending: false }).limit(1),
+        supabase.from('book_manuscripts').select('chapter_num, chapter_title, status').order('chapter_num', { ascending: true }),
+        supabase.from('news_triage').select('title, tier, coo_analysis').order('created_at', { ascending: false }).limit(5),
+        supabase.from('chat_messages').select('sender, message').eq('target_staff_id', target_staff_id).order('created_at', { ascending: false }).limit(6),
+      ]);
+
+      const assetsContext = formatCompanyAssets(assetsRes.data);
+
+      const realTasks = tasksRes.data?.length
+        ? tasksRes.data.map((t) => `- [${t.status}] (${t.department}/${t.asset_category}) ${t.title}`).join('\n')
+        : '(현재 DB에 등록된 업무 0건)';
+
+      const latestBriefing = briefingsRes.data?.[0]
+        ? `[${briefingsRes.data[0].briefing_date}]\n${String(briefingsRes.data[0].raw_github_md || '').slice(0, 600)}`
+        : '(아직 DB에 수집된 야간 브리핑 없음)';
+
+      const realBooks = booksRes.data?.length
+        ? booksRes.data.map((b) => `- ${b.chapter_num}장: ${b.chapter_title} (${b.status})`).join('\n')
+        : '(아직 하달된 차기작 원고 0건)';
+
+      const realNews = newsRes.data?.length
+        ? newsRes.data.map((n) => `- [${n.tier}] ${n.title}`).join('\n')
+        : '(기록된 뉴스 없음)';
+
+      const prevChat = (historyRes.data || [])
+        .reverse()
+        .map((c) => `${c.sender === 'ceo' ? '대표' : '나'}: ${c.message}`)
+        .join('\n');
 
       await supabase.from('chat_messages').insert({
         target_staff_id,
@@ -79,10 +139,34 @@ Deno.serve(async (req) => {
         message,
       });
 
-      const reply = await callGemini(
-        `${persona}\n\n[대표님 메시지]\n${message}\n\n간결하고 실무적으로 답변하라. 필요시 실행 가능한 업무 지시 포인트를 2~3줄로 제안하라.`,
-        'gemini-2.5-flash'
-      );
+      const groundedPrompt = `${ANTI_HALLUCINATION_RULES}
+
+[담당자 페르소나]
+${persona}
+
+[사내 자산 마스터북 (company_assets) — 최우선 기준 팩트]
+${assetsContext}
+
+[실제 DB 현황 — 이 데이터만 사실로 인정할 것]
+■ 현재 등록된 업무(tasks):
+${realTasks}
+
+■ 최근 야간 브리핑(daily_briefings):
+${latestBriefing}
+
+■ 차기작 누적 원고(book_manuscripts):
+${realBooks}
+
+■ 최근 뉴스 분류 기록(news_triage):
+${realNews}
+
+■ 직전 대화 맥락:
+${prevChat || '(첫 대화)'}
+
+[대표님 메시지]
+${message}`;
+
+      const reply = await callGemini(groundedPrompt, 'gemini-3.5-flash-lite');
 
       await supabase.from('chat_messages').insert({
         target_staff_id,
@@ -114,7 +198,7 @@ Deno.serve(async (req) => {
   "coo_analysis": "이모지 포함 한 문단 분석 및 추천 액션"
 }`;
 
-      const raw = await callGemini(prompt, 'gemini-2.5-flash', true);
+      const raw = await callGemini(prompt, 'gemini-3.5-flash-lite', true);
       const parsed = JSON.parse(raw);
 
       const { data: inserted } = await supabase
@@ -140,6 +224,9 @@ Deno.serve(async (req) => {
       const memberPersona = PERSONAS[assigned_member] || '';
       const leaderPersona = PERSONAS[reviewer_leader] || '';
 
+      const { data: assetsData } = await supabase.from('company_assets').select('*').order('priority', { ascending: true });
+      const assetsContext = formatCompanyAssets(assetsData);
+
       // 도트 오피스 상태: 작업 중
       await supabase
         .from('staff_status')
@@ -148,8 +235,13 @@ Deno.serve(async (req) => {
 
       const needsBlogHtml = ['귀신은과학이다', '귀신은 과학이다'].includes(asset_category) || instruction.includes('블로그') || instruction.includes('티스토리');
 
-      const prompt = `Goongdy Company의 2단계 업무 파이프라인을 1회 통합 시뮬레이션하라.
-[제1원칙] 이윤 추구 (매출 전환, 트래픽 유입, 비용 절감 기여).
+      const prompt = `${ANTI_HALLUCINATION_RULES}
+
+Goongdy Company의 2단계 실무 파이프라인을 1회 통합 실행하라.
+[제1원칙] 이윤 추구 (매출 전환, 트래픽 유입, 비용 절감 기여) + 당장 발행·실행 가능한 실물 산출물 작성.
+
+[사내 자산 마스터북 (company_assets)]
+${assetsContext}
 
 [팀원 페르소나] ${memberPersona}
 [팀장 페르소나] ${leaderPersona}
@@ -160,13 +252,16 @@ Deno.serve(async (req) => {
 
 반드시 아래 JSON 형식으로만 출력하라:
 {
-  "member_draft": "팀원이 작성한 완성도 높은 실무 초안 (구체적 카피/대본/체크리스트 포함)",
-  "html_payload": ${needsBlogHtml ? '"네이버 블로그/티스토리에 바로 붙여넣기 가능한 인라인 CSS HTML 문자열"' : 'null'},
-  "leader_review": "팀장의 1차 검수 의견 (이윤 추구·품질·저작권 기준 평가 및 대표님 상신 요약)",
+  "deliverable_type": "${needsBlogHtml ? 'HTML' : 'TEXT'}",
+  "file_name": "${needsBlogHtml ? 'blog_post.html' : 'draft_output.md'}",
+  "member_draft": "팀원이 작성한 완성도 높은 실무 산출물 (필수 정보가 missing_info에 비어 있으면 임의 창작 대신 [대표님 확인 필요 항목]을 상단에 명시하고 가능한 범위의 실물 초안 작성)",
+  "html_payload": ${needsBlogHtml ? '"네이버 블로그/티스토리에 바로 붙여넣기 가능한 인라인 CSS 완성형 HTML 문자열"' : 'null'},
+  "media_urls": [],
+  "leader_review": "팀장의 1차 검수 의견 (이윤 추구·팩트 정확성·저작권 기준 평가 및 대표님 확인 필요 사항 요약)",
   "leader_bubble": "팀장 도트 캐릭터 20자 이내 짧은 말풍선"
 }`;
 
-      const raw = await callGemini(prompt, 'gemini-2.5-flash', true);
+      const raw = await callGemini(prompt, 'gemini-3.5-flash-lite', true);
       const parsed = JSON.parse(raw);
 
       const { data: task } = await supabase
@@ -178,6 +273,9 @@ Deno.serve(async (req) => {
           assigned_member,
           reviewer_leader,
           instruction,
+          deliverable_type: parsed.deliverable_type || (parsed.html_payload ? 'HTML' : 'TEXT'),
+          file_name: parsed.file_name || `${asset_category}_산출물.${parsed.html_payload ? 'html' : 'md'}`,
+          media_urls: Array.isArray(parsed.media_urls) ? parsed.media_urls : [],
           member_draft: parsed.member_draft,
           html_payload: parsed.html_payload || null,
           leader_review: parsed.leader_review,

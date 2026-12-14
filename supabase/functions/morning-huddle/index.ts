@@ -62,6 +62,15 @@ Deno.serve(async (req) => {
       }
     }
 
+    // 1-B. 사내 자산 마스터북 조회 (팩트 기반 아침 회의)
+    const { data: assetsData } = await supabase
+      .from('company_assets')
+      .select('*')
+      .order('priority', { ascending: true });
+    const assetsText = (assetsData || [])
+      .map((a: Record<string, unknown>) => `- [${a.priority}] ${a.name} (${a.status}): ${a.core_facts} | 미등록: ${a.missing_info || '없음'}`)
+      .join('\n') || '(사내 자산 마스터북 미등록)';
+
     // 2. 도트 오피스: 팀원 3인 회의실 집합
     await supabase
       .from('staff_status')
@@ -72,8 +81,16 @@ Deno.serve(async (req) => {
       })
       .in('id', ['yoon_haneul', 'oh_jihoon', 'cho_eunbi']);
 
-    // 3. Gemini 1회 통합 호출 (429 방어)
-    const prompt = `너는 Goongdy Company의 09:00 팀원 주도 아침 회의 오케스트레이터다.
+    // 3. Gemini 1회 통합 호출 (429 방어 + 환각 금지 실무 모드 + 자산 마스터북 주입)
+    const prompt = `[🚨 전 직원 절대 엄수 규칙 — 환각·가짜 보고 원천 금지 + 능동적 역질문]
+- 사내 자산 마스터북 및 브리핑 원문에 없는 조회수, CTR, 매출, 완시청률, 검색량 등 가짜 수치를 단 하나라도 지어내지 마라.
+- 25Hz는 '제작중(미발매)' 상태임을 엄수하라. 필수 정보가 미등록(missing_info)이면 임의로 지어내지 말고 대표님께 확인할 역질문 항목을 초안 상단에 명시하라.
+- 상황극 보고 대신 당장 복사·발행·실행 가능한 실물 산출물(인스타 본문/해시태그, 쇼츠 대본, 블로그 HTML, QA 체크리스트)만 작성하라.
+
+[사내 자산 마스터북 (company_assets)]
+${assetsText}
+
+너는 Goongdy Company의 09:00 팀원 주도 아침 회의 오케스트레이터다.
 제1원칙은 '이윤 추구(Profit First)'다.
 참석자 3인:
 - 윤하늘 (마케팅팀원): 25Hz 인스타/릴스, 「귀신은 과학이다」 블로그/티스토리 HTML
@@ -117,10 +134,13 @@ ${briefingMd}
 }`;
 
     const geminiRes = await fetch(
-      `https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent?key=${apiKey}`,
+      `https://generativelanguage.googleapis.com/v1beta/models/gemini-3.5-flash-lite:generateContent`,
       {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers: {
+          'Content-Type': 'application/json',
+          'x-goog-api-key': apiKey,
+        },
         body: JSON.stringify({
           contents: [{ parts: [{ text: prompt }] }],
           generationConfig: { responseMimeType: 'application/json' },

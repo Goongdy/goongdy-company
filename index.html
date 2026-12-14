@@ -4,7 +4,7 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
   <title>Goongdy Company | AI Virtual Office</title>
-  <link rel="stylesheet" href="./style.css?v=4" />
+  <link rel="stylesheet" href="./style.css?v=5" />
 </head>
 <body>
   <!-- 상단 헤더 -->
@@ -153,19 +153,13 @@
           <pre id="briefingContentView" class="markdown-viewer">브리핑을 불러오는 중...</pre>
         </div>
 
-        <!-- Goongdy Company 보유 자산 현황 -->
+        <!-- Goongdy Company 사내 자산 마스터북 (편집 가능) -->
         <div class="card">
           <div class="card-header">
-            <h3>🚀 Goongdy Company 핵심 자산 현황</h3>
+            <h3>🗂️ 사내 자산 마스터북 (company_assets)</h3>
+            <span class="hint">카드 클릭 → URL·팩트·미등록 정보 즉시 편집</span>
           </div>
-          <div class="asset-list">
-            <div class="asset-item tier1"><span class="tag">1군</span><strong>차기작 책</strong><span>비즈니스팀 · 흐름 트리 하달 대기 (영구 보관)</span></div>
-            <div class="asset-item tier1"><span class="tag">1군</span><strong>「귀신은 과학이다」</strong><span>마케팅팀 · SEO HTML 포스팅 & 바이럴</span></div>
-            <div class="asset-item tier1"><span class="tag">1군</span><strong>음악왕 (구글 콘솔)</strong><span>비즈니스팀 · 해외/국내 QA & 출시 준비</span></div>
-            <div class="asset-item tier1"><span class="tag">1군</span><strong>25Hz (청춘밴드)</strong><span>마케팅팀 · 5인 페르소나 인스타 Meta API</span></div>
-            <div class="asset-item tier2"><span class="tag">2군</span><strong>궁디스튜디오 / 프롬프트 / AI마스터링</strong><span>비즈니스팀 · UX/BM 개선 & 뮤즈 연계</span></div>
-            <div class="asset-item tier2"><span class="tag">2군</span><strong>월급관리 프로그램</strong><span>비즈니스팀 · 가이드 & 기능 개선 제안</span></div>
-          </div>
+          <div id="assetMasterbookList" class="asset-masterbook-list"></div>
 
           <div class="card-header" style="margin-top: 18px;">
             <h3>☀️ 최근 09:00 아침 회의록 요약</h3>
@@ -258,9 +252,80 @@
     </div>
   </div>
 
+  <!-- 사내 자산 마스터북 편집 모달 -->
+  <div id="assetModal" class="modal hidden">
+    <div class="modal-box modal-lg">
+      <div class="modal-header-row">
+        <h3 id="assetModalTitle">🗂️ 자산 편집</h3>
+        <button type="button" class="btn btn-sm btn-outline close-modal">✕</button>
+      </div>
+      <form id="assetForm">
+        <input id="assetEditId" type="hidden" />
+        <label>진행 상태 (status)</label>
+        <select id="assetEditStatus">
+          <option value="판매중(기출간)">판매중(기출간)</option>
+          <option value="집필중">집필중</option>
+          <option value="제작중(미발매)">제작중(미발매)</option>
+          <option value="테스트중">테스트중</option>
+          <option value="운영/개발중">운영/개발중</option>
+          <option value="운영중">운영중</option>
+        </select>
+
+        <label>확정 팩트 (AI 직원 필수 인지 내용)</label>
+        <textarea id="assetEditFacts" rows="4" required></textarea>
+
+        <label>⚠️ 미등록 정보 (비워두면 역질문 해제됨)</label>
+        <textarea id="assetEditMissing" rows="2" placeholder="아직 미등록되어 AI가 역질문해야 할 항목 (모두 등록했으면 비워두세요)"></textarea>
+
+        <div class="url-editor-header">
+          <label style="margin:0;">🔗 등록된 URL 목록</label>
+          <button type="button" id="addAssetUrlBtn" class="btn btn-sm btn-outline">+ URL 추가</button>
+        </div>
+        <div id="assetUrlRows" class="url-rows"></div>
+
+        <div class="modal-actions">
+          <button type="button" class="btn btn-outline close-modal">취소</button>
+          <button type="submit" class="btn btn-primary">💾 마스터북 저장</button>
+        </div>
+      </form>
+    </div>
+  </div>
+
+  <!-- 산출물 전용 상세 뷰어 모달 (Artifact Viewer) -->
+  <div id="artifactModal" class="modal artifact-modal hidden">
+    <div class="artifact-modal-box">
+      <div class="artifact-header">
+        <div class="artifact-title-wrap">
+          <span id="artifactTypeBadge" class="tag-pill">TEXT</span>
+          <h3 id="artifactTitle">산출물 상세 뷰어</h3>
+        </div>
+        <button type="button" class="btn btn-sm btn-outline close-modal">✕ 닫기</button>
+      </div>
+
+      <div id="artifactSubTabs" class="artifact-subtabs hidden">
+        <button type="button" class="chip active" data-view="preview">👁️ 미리보기 (Preview)</button>
+        <button type="button" class="chip" data-view="html">💻 HTML 코드</button>
+        <button type="button" class="chip" data-view="text">📝 텍스트 원문</button>
+      </div>
+
+      <div id="artifactBody" class="artifact-body"></div>
+
+      <div id="artifactFooter" class="artifact-footer"></div>
+    </div>
+  </div>
+
+  <!-- 이미지 원본 확대 라이트박스 -->
+  <div id="imageLightbox" class="modal lightbox-modal hidden">
+    <div class="lightbox-inner">
+      <button type="button" class="btn btn-sm btn-outline close-modal lightbox-close">✕ 닫기</button>
+      <img id="lightboxImg" src="" alt="원본 이미지 미리보기" />
+      <p id="lightboxCaption" class="hint" style="margin-top:8px;text-align:center;"></p>
+    </div>
+  </div>
+
   <!-- 토스트 알림 -->
   <div id="toast" class="toast hidden"></div>
 
-  <script type="module" src="./app.js?v=4"></script>
+  <script type="module" src="./app.js?v=5"></script>
 </body>
 </html>
