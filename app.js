@@ -144,13 +144,14 @@ async function fetchLiveData() {
   if (staff) state.staff = staff;
 
   if (state.user && !state.guestName) {
-    const [tasksRes, logsRes, passesRes, newsRes, booksRes, briefingsRes] = await Promise.all([
+    const [tasksRes, logsRes, passesRes, newsRes, booksRes, briefingsRes, chatsRes] = await Promise.all([
       state.supabase.from('tasks').select('*').order('created_at', { ascending: false }).limit(50),
       state.supabase.from('security_logs').select('*').order('created_at', { ascending: false }).limit(30),
       state.supabase.from('guest_passes').select('*').order('created_at', { ascending: false }),
       state.supabase.from('news_triage').select('*').order('created_at', { ascending: false }).limit(20),
       state.supabase.from('book_manuscripts').select('*').order('chapter_num', { ascending: true }),
       state.supabase.from('daily_briefings').select('*').order('briefing_date', { ascending: false }).limit(5),
+      state.supabase.from('chat_messages').select('target_staff_id, sender, message, created_at').order('created_at', { ascending: true }).limit(150),
     ]);
 
     if (tasksRes.data) state.tasks = tasksRes.data;
@@ -161,6 +162,19 @@ async function fetchLiveData() {
     if (briefingsRes.data) {
       state.huddleLogs = briefingsRes.data;
       renderHuddleLogs();
+    }
+    if (chatsRes.data && chatsRes.data.length > 0) {
+      const grouped = { kang_siwoo: [], han_doyoon: [], choi_jinhyuk: [] };
+      for (const row of chatsRes.data) {
+        if (grouped[row.target_staff_id]) {
+          grouped[row.target_staff_id].push({ sender: row.sender, message: row.message });
+        }
+      }
+      for (const key of Object.keys(grouped)) {
+        if (grouped[key].length > 0) {
+          state.chatHistory[key] = grouped[key];
+        }
+      }
     }
   }
 
