@@ -299,6 +299,96 @@ ${assetsContext}
       });
     }
 
+    // 4) 직원 능동 제안 보고 ([아이디어 제안] + [기초정보 수정 제안] -> 대표 결재함 상신)
+    if (action === 'propose_improvements') {
+      const { data: assetsData } = await supabase
+        .from('company_assets')
+        .select('*')
+        .order('priority', { ascending: true });
+      const assetsContext = formatCompanyAssets(assetsData);
+
+      const prompt = `${ANTI_HALLUCINATION_RULES}
+
+너는 Goongdy Company 임직원(마케팅팀 강시우·윤하늘, 비즈니스팀 한도윤·오지훈)의 능동 제안 오케스트레이터다.
+아래 [사내 자산 마스터북]의 실제 팩트만 검토하여, 대표님 결재함에 올릴 **정확히 2건의 보고서**를 작성하라:
+1건: [아이디어 제안] — 1군 자산 중 하나를 골라 당장 실행/발행 가능한 구체적 실행안(초안 포함) 제안
+1건: [기초정보 수정 제안] — 사내 자산 중 하나를 골라 수익화·포지셔닝·설정을 더 선명하게 다듬은 core_facts 보완안 제안 (대표 승인 시 마스터북에 자동 반영됨)
+
+[사내 자산 마스터북]
+${assetsContext}
+
+반드시 아래 JSON 형식으로만 응답하라:
+{
+  "proposals": [
+    {
+      "title": "[아이디어 제안] 구체적 제목",
+      "asset_category": "25Hz",
+      "department": "마케팅팀",
+      "assigned_member": "yoon_haneul",
+      "reviewer_leader": "kang_siwoo",
+      "instruction": "직원 능동 아이디어 제안",
+      "deliverable_type": "TEXT",
+      "file_name": "idea_proposal.md",
+      "member_draft": "당장 실행 가능한 구체적 초안 및 체크리스트",
+      "leader_review": "[강시우 팀장 1차 검수 통과] 이윤 추구 관점 검수 의견",
+      "proposed_asset_update": null
+    },
+    {
+      "title": "[기초정보 수정 제안] 자산명 설정 고도화안",
+      "asset_category": "차기작",
+      "department": "비즈니스팀",
+      "assigned_member": "oh_jihoon",
+      "reviewer_leader": "han_doyoon",
+      "instruction": "사내 자산 기초정보 보완 제안",
+      "deliverable_type": "TEXT",
+      "file_name": "asset_update_proposal.md",
+      "member_draft": "현재 기초정보에서 보완할 점과 수정 후 문구 비교 설명",
+      "leader_review": "[한도윤 팀장 1차 검수 통과] 대표님 승인 시 사내 자산 마스터북에 자동 반영됩니다.",
+      "proposed_asset_update": {
+        "asset_id": "next_book",
+        "core_facts": "기존 팩트를 유지하면서 보완된 전체 core_facts 문자열"
+      }
+    }
+  ]
+}`;
+
+      const raw = await callGemini(prompt, 'gemini-3.5-flash-lite', true);
+      const parsed = JSON.parse(raw);
+      const proposals = Array.isArray(parsed.proposals) ? parsed.proposals : [];
+
+      if (proposals.length > 0) {
+        await supabase.from('tasks').insert(
+          proposals.map((p: Record<string, unknown>) => ({
+            title: p.title,
+            asset_category: p.asset_category || '전사운영',
+            department: p.department || '비즈니스팀',
+            assigned_member: p.assigned_member || 'oh_jihoon',
+            reviewer_leader: p.reviewer_leader || 'han_doyoon',
+            instruction: p.instruction || '직원 능동 제안',
+            deliverable_type: p.deliverable_type || 'TEXT',
+            file_name: p.file_name || 'proposal.md',
+            member_draft: p.member_draft || '',
+            leader_review: p.leader_review || '',
+            proposed_asset_update: p.proposed_asset_update || null,
+            status: 'PENDING_CEO',
+          }))
+        );
+
+        await supabase
+          .from('staff_status')
+          .update({
+            status: 'REVIEWING',
+            bubble_text: '능동 제안 보고서 결재 상신 완료!',
+            updated_at: new Date().toISOString(),
+          })
+          .in('id', ['kang_siwoo', 'han_doyoon']);
+      }
+
+      return new Response(JSON.stringify({ ok: true, count: proposals.length }), {
+        headers: { ...CORS_HEADERS, 'Content-Type': 'application/json' },
+      });
+    }
+
     return new Response(JSON.stringify({ error: '지원하지 않는 action입니다.' }), {
       status: 400,
       headers: { ...CORS_HEADERS, 'Content-Type': 'application/json' },

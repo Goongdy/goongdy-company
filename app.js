@@ -96,7 +96,7 @@ async function init() {
   }
 
   // 실제 Supabase 모드
-  document.getElementById('modeBadge').textContent = '🟢 Supabase 실시간 연결됨';
+  document.getElementById('modeBadge').textContent = '🟢 실시간 운영 중';
 
   if (guestCode) {
     const { data, error } = await state.supabase.rpc('verify_guest_pass', {
@@ -235,7 +235,7 @@ function renderStaffGrid() {
               <div class="staff-card">
                 <div class="staff-card-top">
                   <strong>${s.name} <small style="color:#94a3b8">${s.position_title}</small></strong>
-                  <span class="status-pill status-${s.status}">${s.status}</span>
+                  <span class="status-pill status-${s.status}">${formatStatusKr(s.status)}</span>
                 </div>
                 <div style="font-size:11px;color:#94a3b8;">${s.engine}</div>
                 <div class="staff-bubble-preview">💬 ${escapeHtml(s.bubble_text || '대기 중')}</div>
@@ -314,8 +314,13 @@ function renderReports() {
       <article class="report-card" data-id="${t.id}">
         <div class="card-header" style="margin-bottom:0">
           <h3>${escapeHtml(t.title)}</h3>
-          <span class="status-pill status-${t.status === 'PENDING_CEO' ? 'REVIEWING' : 'WORKING'}">${t.status}</span>
+          <span class="status-pill status-${t.status === 'PENDING_CEO' ? 'REVIEWING' : 'WORKING'}">${formatStatusKr(t.status)}</span>
         </div>
+        ${
+          t.proposed_asset_update?.asset_id
+            ? `<div><span class="auto-apply-badge">🔄 승인 시 사내 자산에 자동 반영</span></div>`
+            : ''
+        }
         <div class="report-meta">
           <span>📁 ${escapeHtml(t.asset_category)}</span>
           <span>🏢 ${escapeHtml(t.department)}</span>
@@ -836,6 +841,25 @@ function bindActions() {
 
   document.getElementById('refreshBriefingsBtn').addEventListener('click', loadBriefingArchive);
 
+  // 직원 능동 제안 받기 ([아이디어 제안] + [기초정보 수정 제안] -> 결재함 상신)
+  document.getElementById('proposeBtn').addEventListener('click', async () => {
+    if (state.isDemo) {
+      showToast('💡 실시간 연결 후 직원 능동 제안 보고가 결재함에 올라옵니다.');
+      return;
+    }
+    showToast('💡 임직원들이 사내 자산을 검토해 제안서를 작성 중입니다...');
+    const { data, error } = await state.supabase.functions.invoke('ai-orchestrator', {
+      body: { action: 'propose_improvements' },
+    });
+    if (error || data?.error) {
+      const detail = await extractFunctionError(data, error);
+      showToast(`⚠️ 제안 요청 실패: ${detail}`);
+      return;
+    }
+    showToast(`✅ 능동 제안 ${data.count || 2}건이 [결재] 탭에 상신되었습니다!`);
+    await fetchLiveData();
+  });
+
   // 사내 자산 마스터북 URL 행 추가 및 저장
   document.getElementById('addAssetUrlBtn').addEventListener('click', () => {
     appendAssetUrlRow('', '');
@@ -877,37 +901,29 @@ function bindActions() {
 }
 
 // ============================================================================
-// 사내 자산 마스터북 UI (company_assets)
+// 사내 자산 UI (1줄 요약 깔끔한 카드 + 클릭 시 상세/수정 모달)
 // ============================================================================
 function renderCompanyAssets() {
   const el = document.getElementById('assetMasterbookList');
   if (!el) return;
   if (!state.companyAssets.length) {
-    el.innerHTML = '<p class="hint">Supabase SQL Editor에서 <code>supabase/company_assets.sql</code>을 실행하면 사내 자산 마스터북이 표시됩니다.</p>';
+    el.innerHTML = '<p class="hint">등록된 사내 자산이 없습니다.</p>';
     return;
   }
 
   el.innerHTML = state.companyAssets
     .map((a) => {
-      const urlsHtml = Array.isArray(a.urls) && a.urls.length
-        ? `<div class="asset-urls">${a.urls.map((u) => `<a class="url-chip" href="${escapeHtml(u.url)}" target="_blank" rel="noopener" onclick="event.stopPropagation()">🔗 ${escapeHtml(u.label)}</a>`).join('')}</div>`
-        : '';
-      const missingHtml = a.missing_info
-        ? `<div class="asset-missing">⚠️ 미등록 (역질문 대상): ${escapeHtml(a.missing_info)}</div>`
-        : '';
+      const firstLine = String(a.core_facts || '').split('.')[0] || '';
       return `
       <div class="asset-card" data-asset-id="${a.id}">
         <div class="asset-card-top">
           <div>
             <span class="tag-pill">${escapeHtml(a.priority)}</span>
             <strong>${escapeHtml(a.name)}</strong>
-            <small style="color:#94a3b8;">(${escapeHtml(a.department)})</small>
           </div>
-          <span class="status-pill status-WORKING">${escapeHtml(a.status)}</span>
+          <span class="status-pill status-WORKING">${escapeHtml(a.department)} · ${escapeHtml(a.status)}</span>
         </div>
-        <div class="asset-facts">${escapeHtml(a.core_facts)}</div>
-        ${urlsHtml}
-        ${missingHtml}
+        <div class="asset-summary-line">${escapeHtml(firstLine)}</div>
       </div>`;
     })
     .join('');
@@ -921,9 +937,16 @@ function renderCompanyAssets() {
 }
 
 function openAssetModal(asset) {
-  document.getElementById('assetModalTitle').textContent = `🗂️ ${asset.name} — 마스터북 편집`;
+  document.getElementById('assetModalTitle').textContent = `🗂️ ${asset.name}`;
   document.getElementById('assetEditId').value = asset.id;
-  document.getElementById('assetEditStatus').value = asset.status;
+  const statusSelect = document.getElementById('assetEditStatus');
+  if (![...statusSelect.options].some((o) => o.value === asset.status)) {
+    const opt = document.createElement('option');
+    opt.value = asset.status;
+    opt.textContent = asset.status;
+    statusSelect.appendChild(opt);
+  }
+  statusSelect.value = asset.status;
   document.getElementById('assetEditFacts').value = asset.core_facts || '';
   document.getElementById('assetEditMissing').value = asset.missing_info || '';
 
@@ -1157,6 +1180,25 @@ function showToast(msg) {
   t.classList.remove('hidden');
   clearTimeout(t._timer);
   t._timer = setTimeout(() => t.classList.add('hidden'), 3600);
+}
+
+function formatStatusKr(code) {
+  const map = {
+    WORKING: '근무중',
+    REVIEWING: '결재대기',
+    MEETING: '회의중',
+    IDLE: '휴식',
+    NIGHT_WATCH: '야간당직',
+    OFF_DUTY: '퇴근',
+    ASSIGNED: '배정됨',
+    DRAFTING: '작성중',
+    LEADER_REVIEW: '팀장검수',
+    PENDING_CEO: '결재대기',
+    APPROVED: '승인됨',
+    EXECUTED: '실행완료',
+    REJECTED: '반려됨',
+  };
+  return map[code] || code;
 }
 
 function formatDateTime(iso) {

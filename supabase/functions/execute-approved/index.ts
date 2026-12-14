@@ -51,8 +51,27 @@ Deno.serve(async (req) => {
 
     let executionResult = '대표님 최종 승인 완료 — 실행 기록 저장됨.';
 
+    // 0) [기초정보 수정 제안] 승인 시 company_assets 마스터북에 자동 반영
+    if (task.proposed_asset_update && task.proposed_asset_update.asset_id) {
+      const upd = task.proposed_asset_update;
+      const patch: Record<string, unknown> = { updated_at: new Date().toISOString() };
+      if (upd.core_facts) patch.core_facts = upd.core_facts;
+      if (upd.status) patch.status = upd.status;
+      if (Array.isArray(upd.urls)) patch.urls = upd.urls;
+      if (upd.missing_info !== undefined) patch.missing_info = upd.missing_info;
+
+      const { error: assetErr } = await supabase
+        .from('company_assets')
+        .update(patch)
+        .eq('id', upd.asset_id);
+
+      executionResult = assetErr
+        ? `⚠️ 사내 자산 자동 반영 오류: ${assetErr.message}`
+        : `✅ 대표님 승인 완료 — 사내 자산(${upd.asset_id}) 정보가 자동 업데이트되었습니다.`;
+    }
+
     // 1) 차기작 책: book_manuscripts 영구 보관 테이블에 자동 누적
-    if (task.asset_category === '차기작') {
+    else if (task.asset_category === '차기작') {
       const { count } = await supabase
         .from('book_manuscripts')
         .select('*', { count: 'exact', head: true });
