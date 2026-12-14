@@ -1,1 +1,13 @@
-[]
+{
+  "company": "Goongdy Company",
+  "retention_policy_days": 90,
+  "updated_at": "2026-12-14T08:50:00+09:00",
+  "briefings": [
+    {
+      "date": "2026-12-14",
+      "file": "briefing/2026-12-14.md",
+      "author": "유성민 (야간 당직 관제관 / 피클AI)",
+      "summary": "25Hz 해외 인스타 반응 2건, 음악왕 구글 콘솔 테스트 피드백 1건, 시스템 정상"
+    }
+  ]
+}
