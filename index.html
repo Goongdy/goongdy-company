@@ -4,7 +4,7 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
   <title>Goongdy Company | AI Virtual Office</title>
-  <link rel="stylesheet" href="./style.css?v=8" />
+  <link rel="stylesheet" href="./style.css?v=9" />
 </head>
 <body>
   <!-- 상단 헤더 -->
@@ -103,7 +103,10 @@
               <small id="deptRoomMembers">강시우 팀장 · 윤하늘 팀원</small>
             </div>
           </div>
-          <span id="deptRoomStatusBadge" class="status-pill status-IDLE">대기 중</span>
+          <div style="display:flex;align-items:center;gap:6px;">
+            <span id="deptRoomStatusBadge" class="status-pill status-IDLE">대기 중</span>
+            <button id="deptNudgeBtn" type="button" class="btn btn-sm btn-accent">⚡ 독촉</button>
+          </div>
         </div>
 
         <div id="deptRoomMessages" class="kakao-feed"></div>
@@ -402,6 +405,6 @@
   <!-- 토스트 알림 -->
   <div id="toast" class="toast hidden"></div>
 
-  <script type="module" src="./app.js?v=8"></script>
+  <script type="module" src="./app.js?v=9"></script>
 </body>
 </html>

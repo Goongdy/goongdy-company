@@ -214,14 +214,62 @@ function subscribeRealtime() {
 // ============================================================================
 // UI 렌더링
 // ============================================================================
+function getEffectiveStaffList() {
+  return state.staff.map((s) => {
+    // 경비원·야간당직은 상시 역할 유지
+    if (s.role === 'security' || s.role === 'night_watch') return s;
+
+    // 실제 진행 중인 태스크와 연결된 직원만 근무 상태 표시 (가짜 시드 멘트 원천 차단)
+    const memberResearch = state.tasks.find(
+      (t) => t.assigned_member === s.id && ['RESEARCHING', 'DRAFTING'].includes(t.status)
+    );
+    if (memberResearch) {
+      return { ...s, status: 'WORKING', bubble_text: '웹 자료조사 중...' };
+    }
+
+    const memberRevision = state.tasks.find(
+      (t) => t.assigned_member === s.id && t.status === 'REVISION_NEEDED'
+    );
+    if (memberRevision) {
+      return { ...s, status: 'WORKING', bubble_text: '반려 내용 수정 중...' };
+    }
+
+    const leaderReview = state.tasks.find(
+      (t) => t.reviewer_leader === s.id && t.status === 'LEADER_REVIEW'
+    );
+    if (leaderReview) {
+      return { ...s, status: 'WORKING', bubble_text: '1차 초안 검수 중...' };
+    }
+
+    const leaderPending = state.tasks.find(
+      (t) => t.reviewer_leader === s.id && t.status === 'PENDING_CEO'
+    );
+    if (leaderPending) {
+      return { ...s, status: 'REVIEWING', bubble_text: '결재 대기 중!' };
+    }
+
+    if (s.status === 'MEETING') return s;
+    return { ...s, status: 'IDLE', bubble_text: '업무 대기 중' };
+  });
+}
+
+function triggerWorkerAsync(payload = {}) {
+  if (state.isDemo || !state.supabase) return;
+  state.supabase.functions
+    .invoke('task-worker', { body: payload })
+    .then(() => fetchLiveData())
+    .catch((err) => console.warn('task-worker async trigger:', err));
+}
+
 function renderAll() {
-  officeCanvas.setStaffData(state.staff);
+  const effectiveStaff = getEffectiveStaffList();
+  officeCanvas.setStaffData(effectiveStaff);
   if (cctvCanvas) {
-    cctvCanvas.setStaffData(state.staff);
+    cctvCanvas.setStaffData(effectiveStaff);
     cctvCanvas.setNightMode(state.isNightMode);
     cctvCanvas.setGuestMode(state.guestName);
   }
-  renderStaffGrid();
+  renderStaffGrid(effectiveStaff);
   renderSecurityLogs();
   renderReports();
   renderChatMessages();
@@ -232,7 +280,7 @@ function renderAll() {
   if (state.activeDeptRoom) renderDeptRoomMessages();
 }
 
-function renderStaffGrid() {
+function renderStaffGrid(staffSource = getEffectiveStaffList()) {
   const container = document.getElementById('staffGrid');
   const groups = [
     { title: '📣 마케팅팀', roomId: 'marketing', match: (s) => s.department === '마케팅팀' },
@@ -243,7 +291,7 @@ function renderStaffGrid() {
 
   container.innerHTML = groups
     .map((g) => {
-      const members = state.staff.filter(g.match);
+      const members = staffSource.filter(g.match);
       return `
       <div class="dept-box">
         <div class="dept-box-header">
@@ -447,18 +495,39 @@ async function handleDecision(taskId, decision, feedback = '') {
       .eq('id', taskId);
 
     if (taskObj?.department) {
-      await state.supabase.from('department_logs').insert({
-        department: taskObj.department,
-        task_id: taskId,
-        sender_id: 'ceo',
-        sender_name: '대표',
-        sender_role: '대표',
-        message_type: 'REJECT',
-        content: `🚨 **[대표 반려 지시] ${taskObj.title}**\n${feedback || '내용을 보완하여 재상신해 주세요.'}`,
-        is_read: true,
-      });
+      const deptLeaders = {
+        마케팅팀: { id: 'kang_siwoo', name: '강시우' },
+        비즈니스팀: { id: 'han_doyoon', name: '한도윤' },
+        인사총무팀: { id: 'choi_jinhyuk', name: '최진혁' },
+      };
+      const leader = deptLeaders[taskObj.department] || { id: 'kang_siwoo', name: '팀장' };
+
+      await state.supabase.from('department_logs').insert([
+        {
+          department: taskObj.department,
+          task_id: taskId,
+          sender_id: 'ceo',
+          sender_name: '대표',
+          sender_role: '대표',
+          message_type: 'REJECT',
+          content: `🚨 **[대표 반려 지시] ${taskObj.title}**\n${feedback || '내용을 보완하여 재상신해 주세요.'}`,
+          is_read: true,
+        },
+        {
+          department: taskObj.department,
+          task_id: taskId,
+          sender_id: leader.id,
+          sender_name: leader.name,
+          sender_role: '팀장',
+          message_type: 'REVISION',
+          content: '네, 대표님! 반려 내용 확인했습니다. 담당 팀원과 바로 자료 조사 및 보완 작업에 착수하겠습니다.',
+          is_read: false,
+        },
+      ]);
     }
-    showToast('↩️ 반려 지시가 부서톡에 등록되었습니다. 담당 팀원이 재수정에 착수합니다.');
+    // 백그라운드 워커 즉시 비동기 기동 (await 없이 실행)
+    triggerWorkerAsync({ task_id: taskId });
+    showToast('↩️ 반려 접수 완료! 담당 팀원이 즉시 보완 작업에 착수했습니다. [부서톡]에서 확인하세요.');
     await fetchLiveData();
     return;
   }
@@ -904,7 +973,9 @@ function bindActions() {
     if (error || data?.error) {
       showToast(`⚠️ 업무 하달 실패: ${await extractFunctionError(data, error)}`);
     } else {
-      showToast('📌 업무가 하달되었습니다! 담당 팀원이 자료조사에 착수합니다 (예상 5~15분 · [부서톡] 확인)');
+      // 백그라운드 워커 즉시 비동기 기동 (await 없이 실행)
+      triggerWorkerAsync({ task_id: data?.task?.id });
+      showToast('📌 업무 하달 완료! 팀장 접수 후 담당 팀원이 웹 자료조사에 착수했습니다. ([부서톡] 확인)');
     }
     await fetchLiveData();
   });
@@ -962,7 +1033,31 @@ function bindActions() {
     }
 
     await state.supabase.from('department_logs').insert(msgObj);
+    const activeDeptTask = state.tasks.find(
+      (t) => t.department === state.activeDeptRoom && ['RESEARCHING', 'REVISION_NEEDED', 'LEADER_REVIEW'].includes(t.status)
+    );
+    // 대표 한마디 입력 시 백그라운드 워커 즉시 비동기 기동
+    triggerWorkerAsync({
+      task_id: activeDeptTask?.id,
+      department: state.activeDeptRoom,
+      ceo_comment: text,
+    });
     await fetchLiveData();
+  });
+
+  // 부서톡 방 상단 [⚡ 독촉] 버튼
+  document.getElementById('deptNudgeBtn').addEventListener('click', async () => {
+    if (state.isDemo) return showToast('실시간 연결 후 워커 독촉이 작동합니다.');
+    const deptId = state.activeDeptRoom;
+    const activeTask = state.tasks.find(
+      (t) => t.department === deptId && ['RESEARCHING', 'REVISION_NEEDED', 'LEADER_REVIEW'].includes(t.status)
+    );
+    if (!activeTask) {
+      showToast(`☕ ${deptId}에 현재 진행 중인 미완료 업무가 없습니다.`);
+      return;
+    }
+    showToast(`⚡ ${deptId} [${activeTask.title}] 작업을 즉시 독촉했습니다! 잠시 후 부서톡에 보고가 올라옵니다.`);
+    triggerWorkerAsync({ task_id: activeTask.id, department: deptId });
   });
 
   document.getElementById('runWorkerNowBtn').addEventListener('click', async () => {
