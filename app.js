@@ -31,32 +31,42 @@ const state = {
 };
 
 const TARGET_LABELS = {
-  kang_siwoo: '📣 강시우 (마케팅팀장)',
-  han_doyoon: '💼 한도윤 (비즈니스팀장)',
-  choi_jinhyuk: '🛡️ 최진혁 (인사총무팀장)',
+  kang_siwoo: '강시우 (마케팅팀장)',
+  han_doyoon: '한도윤 (비즈니스팀장)',
+  choi_jinhyuk: '최진혁 (인사총무팀장)',
+};
+
+const TARGET_AVATARS = {
+  kang_siwoo: '📣',
+  han_doyoon: '💼',
+  choi_jinhyuk: '🛡️',
 };
 
 let officeCanvas = null;
+let cctvCanvas = null;
 
 // ============================================================================
 // 초기화
 // ============================================================================
 async function init() {
+  initTheme();
+
   officeCanvas = new GoongdyOfficeCanvas(document.getElementById('officeCanvas'), {
     onSelectStaff: (staff) => {
       showToast(`${staff.name} (${staff.position_title}): "${staff.bubble_text || '대기 중'}"`);
     },
-    onZoomChange: (room) => {
-      const roomId = room ? room.id : '';
-      document.querySelectorAll('#cctvBar .cctv-btn').forEach((btn) => {
-        btn.classList.toggle('active', btn.dataset.room === roomId);
-      });
-      if (room) {
-        showToast(`📹 CCTV ${room.cam} 확대: ${room.label} (다시 클릭하면 전체 뷰)`);
-      }
+    onRoomClick: (room) => {
+      openCctvPopup(room.id);
     },
   });
   officeCanvas.start();
+
+  cctvCanvas = new GoongdyOfficeCanvas(document.getElementById('cctvCanvas'), {
+    isPopup: true,
+    onSelectStaff: (staff) => {
+      showToast(`${staff.name} (${staff.position_title}): "${staff.bubble_text || '대기 중'}"`);
+    },
+  });
 
   // 현재 KST 시간 기준 주간/야간 모드 자동 판별
   const kstHour = Number(
@@ -171,7 +181,7 @@ async function fetchLiveData() {
       const grouped = { kang_siwoo: [], han_doyoon: [], choi_jinhyuk: [] };
       for (const row of chatsRes.data) {
         if (grouped[row.target_staff_id]) {
-          grouped[row.target_staff_id].push({ sender: row.sender, message: row.message });
+          grouped[row.target_staff_id].push({ sender: row.sender, message: row.message, created_at: row.created_at });
         }
       }
       for (const key of Object.keys(grouped)) {
@@ -201,6 +211,11 @@ function subscribeRealtime() {
 // ============================================================================
 function renderAll() {
   officeCanvas.setStaffData(state.staff);
+  if (cctvCanvas) {
+    cctvCanvas.setStaffData(state.staff);
+    cctvCanvas.setNightMode(state.isNightMode);
+    cctvCanvas.setGuestMode(state.guestName);
+  }
   renderStaffGrid();
   renderSecurityLogs();
   renderReports();
@@ -249,8 +264,7 @@ function renderStaffGrid() {
 
   container.querySelectorAll('.dept-zoom-btn').forEach((btn) => {
     btn.addEventListener('click', () => {
-      officeCanvas.zoomToRoom(btn.dataset.room);
-      document.getElementById('officeCanvas').scrollIntoView({ behavior: 'smooth', block: 'center' });
+      openCctvPopup(btn.dataset.room);
     });
   });
 }
@@ -304,64 +318,68 @@ function renderReports() {
 
   const container = document.getElementById('reportList');
   if (!filtered.length) {
-    container.innerHTML = '<div class="card"><p class="hint">해당 상태의 보고서가 없습니다.</p></div>';
+    container.innerHTML = '<div class="k-row"><div class="k-avatar">📋</div><div class="k-col"><span class="k-sender">결재 안내</span><div class="k-bubble other">해당 상태의 보고서가 없습니다.</div></div></div>';
     return;
   }
 
   container.innerHTML = filtered
-    .map(
-      (t) => `
-      <article class="report-card" data-id="${t.id}">
-        <div class="card-header" style="margin-bottom:0">
-          <h3>${escapeHtml(t.title)}</h3>
-          <span class="status-pill status-${t.status === 'PENDING_CEO' ? 'REVIEWING' : 'WORKING'}">${formatStatusKr(t.status)}</span>
+    .map((t) => {
+      const leaderId = t.reviewer_leader || 'kang_siwoo';
+      const avatar = TARGET_AVATARS[leaderId] || '📋';
+      const leaderName = TARGET_LABELS[leaderId] || t.department;
+      const ceoReply =
+        t.status === 'APPROVED' || t.status === 'EXECUTED'
+          ? `<div class="k-row me">
+              <div class="k-col">
+                <div class="k-bubble-wrap">
+                  <div class="k-bubble me">✅ 최종 승인했습니다.${t.execution_result ? `<br/><small>${escapeHtml(t.execution_result)}</small>` : ''}</div>
+                  <span class="k-time">${formatTimeShort(t.updated_at || t.created_at)}</span>
+                </div>
+              </div>
+            </div>`
+          : t.status === 'REJECTED'
+          ? `<div class="k-row me">
+              <div class="k-col">
+                <div class="k-bubble-wrap">
+                  <div class="k-bubble me">↩️ 반려했습니다.${t.ceo_feedback ? `<br/><small>사유: ${escapeHtml(t.ceo_feedback)}</small>` : ''}</div>
+                  <span class="k-time">${formatTimeShort(t.updated_at || t.created_at)}</span>
+                </div>
+              </div>
+            </div>`
+          : '';
+
+      return `
+      <div class="k-row" data-id="${t.id}">
+        <div class="k-avatar">${avatar}</div>
+        <div class="k-col" style="max-width:86%;">
+          <span class="k-sender">${escapeHtml(leaderName)}</span>
+          <div class="k-bubble-wrap">
+            <div class="k-bubble other k-report-card">
+              <div class="k-report-title">${escapeHtml(t.title)}</div>
+              <div class="k-report-tags">
+                <span class="tag-pill">${escapeHtml(t.asset_category)}</span>
+                <span class="status-pill status-${t.status === 'PENDING_CEO' ? 'REVIEWING' : 'WORKING'}">${formatStatusKr(t.status)}</span>
+                ${t.proposed_asset_update?.asset_id ? `<span class="auto-apply-badge">🔄 승인 시 자산 자동 반영</span>` : ''}
+              </div>
+              <div class="k-report-snippet">${renderMarkdown(t.member_draft || '초안 작성 중...')}</div>
+              ${t.leader_review ? `<div class="k-report-review"><strong>1차 검수:</strong> ${renderMarkdown(t.leader_review)}</div>` : ''}
+              <div class="k-bubble-actions">
+                <button class="btn btn-sm btn-primary open-artifact-btn" data-id="${t.id}">📄 크게 보기</button>
+                ${t.html_payload ? `<button class="btn btn-sm btn-outline copy-html-btn" data-id="${t.id}">📋 HTML 복사</button>` : ''}
+                ${
+                  t.status === 'PENDING_CEO'
+                    ? `<button class="btn btn-sm btn-success approve-btn" data-id="${t.id}">✅ 승인</button>
+                       <button class="btn btn-sm btn-danger reject-btn" data-id="${t.id}">↩️ 반려</button>`
+                    : ''
+                }
+              </div>
+            </div>
+            <span class="k-time">${formatTimeShort(t.created_at)}</span>
+          </div>
         </div>
-        ${
-          t.proposed_asset_update?.asset_id
-            ? `<div><span class="auto-apply-badge">🔄 승인 시 사내 자산에 자동 반영</span></div>`
-            : ''
-        }
-        <div class="report-meta">
-          <span>📁 ${escapeHtml(t.asset_category)}</span>
-          <span>🏢 ${escapeHtml(t.department)}</span>
-          <span>🕒 ${formatDateTime(t.created_at)}</span>
-        </div>
-        <div>
-          <small class="hint">📝 팀원 초안 (${t.assigned_member || '-'})</small>
-          <div class="report-box">${renderMarkdown(t.member_draft || '초안 작성 중...')}</div>
-        </div>
-        ${
-          t.leader_review
-            ? `<div>
-                <small class="hint">✅ 팀장 1차 검수 의견 (${t.reviewer_leader || '-'})</small>
-                <div class="report-box leader">${renderMarkdown(t.leader_review)}</div>
-              </div>`
-            : ''
-        }
-        ${
-          t.execution_result
-            ? `<div>
-                <small class="hint">🚀 실행 결과</small>
-                <div class="report-box">${escapeHtml(t.execution_result)}</div>
-              </div>`
-            : ''
-        }
-        <div class="report-actions">
-          <button class="btn btn-sm btn-primary open-artifact-btn" data-id="${t.id}">📄 산출물 크게 보기 / 다운로드</button>
-          ${
-            t.html_payload
-              ? `<button class="btn btn-sm btn-outline copy-html-btn" data-id="${t.id}">📋 HTML 원클릭 복사</button>`
-              : ''
-          }
-          ${
-            t.status === 'PENDING_CEO'
-              ? `<button class="btn btn-sm btn-success approve-btn" data-id="${t.id}">✅ 최종 승인 및 실행</button>
-                 <button class="btn btn-sm btn-danger reject-btn" data-id="${t.id}">↩️ 반려</button>`
-              : ''
-          }
-        </div>
-      </article>`
-    )
+      </div>
+      ${ceoReply}`;
+    })
     .join('');
 
   container.querySelectorAll('.open-artifact-btn').forEach((btn) => {
@@ -430,17 +448,38 @@ async function handleDecision(taskId, decision, feedback = '') {
 function renderChatMessages() {
   const list = state.chatHistory[state.activeChatTarget] || [];
   const box = document.getElementById('chatMessages');
+  const avatar = TARGET_AVATARS[state.activeChatTarget] || '💬';
+  const senderName = TARGET_LABELS[state.activeChatTarget] || '팀장';
+
   box.innerHTML = list
     .map((m, idx) => {
       if (m.sender === 'ai') {
-        return `<div class="msg ai">
-          <div>${renderMarkdown(m.message)}</div>
-          <div class="msg-actions">
-            <button type="button" class="btn btn-sm btn-outline open-chat-artifact-btn" data-idx="${idx}">📄 크게 보기 / 다운로드</button>
+        return `
+        <div class="k-row">
+          <div class="k-avatar">${avatar}</div>
+          <div class="k-col">
+            <span class="k-sender">${escapeHtml(senderName)}</span>
+            <div class="k-bubble-wrap">
+              <div class="k-bubble other">
+                <div>${renderMarkdown(m.message)}</div>
+                <div class="msg-actions">
+                  <button type="button" class="btn btn-sm btn-outline open-chat-artifact-btn" data-idx="${idx}">📄 크게 보기</button>
+                </div>
+              </div>
+              <span class="k-time">${formatTimeShort(m.created_at)}</span>
+            </div>
           </div>
         </div>`;
       }
-      return `<div class="msg ceo">${escapeHtml(m.message)}</div>`;
+      return `
+      <div class="k-row me">
+        <div class="k-col">
+          <div class="k-bubble-wrap">
+            <div class="k-bubble me">${escapeHtml(m.message)}</div>
+            <span class="k-time">${formatTimeShort(m.created_at)}</span>
+          </div>
+        </div>
+      </div>`;
     })
     .join('');
 
@@ -581,17 +620,23 @@ function bindNavigation() {
 
   document.querySelectorAll('#cctvBar .cctv-btn').forEach((btn) => {
     btn.addEventListener('click', () => {
-      const roomId = btn.dataset.room || null;
-      officeCanvas.zoomToRoom(roomId);
+      openCctvPopup(btn.dataset.room);
     });
   });
 
-  document.querySelectorAll('#chatTargets .target-btn').forEach((btn) => {
+  document.querySelectorAll('#cctvModalSwitcher .cctv-btn').forEach((btn) => {
     btn.addEventListener('click', () => {
-      document.querySelectorAll('#chatTargets .target-btn').forEach((b) => b.classList.remove('active'));
+      openCctvPopup(btn.dataset.room);
+    });
+  });
+
+  document.querySelectorAll('#chatTargets .target-pill').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      document.querySelectorAll('#chatTargets .target-pill').forEach((b) => b.classList.remove('active'));
       btn.classList.add('active');
       state.activeChatTarget = btn.dataset.target;
       document.getElementById('activeChatTitle').textContent = TARGET_LABELS[state.activeChatTarget];
+      document.getElementById('activeChatAvatar').textContent = TARGET_AVATARS[state.activeChatTarget] || '💬';
       renderChatMessages();
     });
   });
@@ -599,8 +644,16 @@ function bindNavigation() {
 
 function bindModals() {
   document.querySelectorAll('.close-modal').forEach((btn) => {
-    btn.addEventListener('click', () => btn.closest('.modal').classList.add('hidden'));
+    btn.addEventListener('click', () => {
+      const modal = btn.closest('.modal');
+      modal.classList.add('hidden');
+      if (modal.id === 'cctvModal' && cctvCanvas) {
+        cctvCanvas.stop();
+      }
+    });
   });
+
+  document.getElementById('themeToggleBtn').addEventListener('click', toggleTheme);
 
   document.getElementById('authBtn').addEventListener('click', async () => {
     if (state.user && state.supabase) {
@@ -1180,6 +1233,53 @@ function showToast(msg) {
   t.classList.remove('hidden');
   clearTimeout(t._timer);
   t._timer = setTimeout(() => t.classList.add('hidden'), 3600);
+}
+
+function initTheme() {
+  const saved = localStorage.getItem('goongdy_theme') || 'light';
+  applyTheme(saved);
+}
+
+function toggleTheme() {
+  const cur = document.documentElement.getAttribute('data-theme') || 'dark';
+  const next = cur === 'light' ? 'dark' : 'light';
+  localStorage.setItem('goongdy_theme', next);
+  applyTheme(next);
+}
+
+function applyTheme(theme) {
+  document.documentElement.setAttribute('data-theme', theme);
+  const btn = document.getElementById('themeToggleBtn');
+  if (btn) {
+    btn.textContent = theme === 'light' ? '🌙 다크' : '☀️ 화이트';
+  }
+}
+
+function openCctvPopup(roomId) {
+  if (!roomId || !cctvCanvas) return;
+  const room = cctvCanvas.rooms.find((r) => r.id === roomId);
+  if (!room) return;
+
+  cctvCanvas.setStaffData(state.staff);
+  cctvCanvas.setNightMode(state.isNightMode);
+  cctvCanvas.setGuestMode(state.guestName);
+  cctvCanvas.zoomToRoom(roomId);
+  cctvCanvas.start();
+
+  document.getElementById('cctvModalTitle').textContent = `REC  ${room.cam} · ${room.label}`;
+  document.querySelectorAll('#cctvModalSwitcher .cctv-btn').forEach((b) => {
+    b.classList.toggle('active', b.dataset.room === roomId);
+  });
+  document.getElementById('cctvModal').classList.remove('hidden');
+}
+
+function formatTimeShort(iso) {
+  if (!iso) return '';
+  return new Date(iso).toLocaleTimeString('ko-KR', {
+    timeZone: 'Asia/Seoul',
+    hour: '2-digit',
+    minute: '2-digit',
+  });
 }
 
 function formatStatusKr(code) {

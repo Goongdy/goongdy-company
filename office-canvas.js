@@ -21,7 +21,9 @@ export class GoongdyOfficeCanvas {
     this.guestName = null;
     this.selectedStaffId = null;
     this.onSelectStaff = options.onSelectStaff || (() => {});
+    this.onRoomClick = options.onRoomClick || null;
     this.onZoomChange = options.onZoomChange || (() => {});
+    this.isPopup = Boolean(options.isPopup);
     this.customSprites = {};
 
     // CCTV 확대 줌 상태
@@ -156,19 +158,21 @@ export class GoongdyOfficeCanvas {
         }
       }
 
-      // 2) 방(부서) 클릭 시 CCTV 확대 줌 / 이미 확대된 방 다시 클릭 시 전체 복귀
+      // 2) 방(부서) 클릭 시: 메인 오피스면 CCTV 팝업 콜백 호출, 팝업이면 줌 유지
       for (const r of this.rooms) {
         if (wx >= r.x && wx <= r.x + r.w && wy >= r.y && wy <= r.y + r.h) {
-          if (this.activeRoomId === r.id) {
-            this.zoomToRoom(null);
-          } else {
-            this.zoomToRoom(r.id);
+          if (this.onRoomClick) {
+            this.onRoomClick(r);
+          } else if (!this.isPopup) {
+            this.zoomToRoom(this.activeRoomId === r.id ? null : r.id);
           }
           return;
         }
       }
 
-      this.zoomToRoom(null);
+      if (!this.isPopup && !this.onRoomClick) {
+        this.zoomToRoom(null);
+      }
     });
   }
 

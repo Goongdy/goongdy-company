@@ -4,7 +4,7 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
   <title>Goongdy Company | AI Virtual Office</title>
-  <link rel="stylesheet" href="./style.css?v=6" />
+  <link rel="stylesheet" href="./style.css?v=7" />
 </head>
 <body>
   <!-- 상단 헤더 -->
@@ -25,6 +25,7 @@
     </nav>
 
     <div class="header-actions">
+      <button id="themeToggleBtn" class="btn btn-sm btn-outline" title="화이트/다크 모드 전환">☀️ 화이트</button>
       <button id="authBtn" class="btn btn-sm btn-outline">🔐 대표 로그인</button>
     </div>
   </header>
@@ -49,9 +50,8 @@
         </div>
       </div>
 
-      <!-- CCTV 부서 확대 선택 바 -->
+      <!-- CCTV 부서 확대 팝업 버튼 바 -->
       <div class="cctv-bar" id="cctvBar">
-        <button class="cctv-btn active" data-room="">🗺️ 전체 뷰</button>
         <button class="cctv-btn" data-room="marketing">📹 마케팅실</button>
         <button class="cctv-btn" data-room="business">📹 비즈니스실</button>
         <button class="cctv-btn" data-room="hr">📹 인사총무/당직</button>
@@ -80,60 +80,72 @@
       </div>
     </section>
 
-    <!-- TAB 2: 📋 보고 & 결재 (대표 전용) -->
+    <!-- TAB 2: 📋 보고 & 결재 (카톡 업무 보고방 스타일) -->
     <section id="tab-reports" class="tab-panel ceo-only">
-      <div class="section-header">
-        <h2>📋 대표 최종 결재함</h2>
-        <div class="filter-group" id="reportFilters">
-          <button class="chip active" data-filter="PENDING_CEO">결재 대기</button>
-          <button class="chip" data-filter="IN_PROGRESS">진행 중</button>
-          <button class="chip" data-filter="APPROVED">승인/실행 완료</button>
-          <button class="chip" data-filter="REJECTED">반려</button>
+      <div class="kakao-shell">
+        <div class="kakao-topbar">
+          <div class="kakao-room-title">
+            <span class="kakao-room-avatar">📋</span>
+            <div>
+              <strong>Goongdy 결재 보고방</strong>
+              <small>팀장 1차 검수 통과 안건</small>
+            </div>
+          </div>
+          <div class="filter-group" id="reportFilters">
+            <button class="chip active" data-filter="PENDING_CEO">결재대기</button>
+            <button class="chip" data-filter="IN_PROGRESS">진행중</button>
+            <button class="chip" data-filter="APPROVED">승인완료</button>
+            <button class="chip" data-filter="REJECTED">반려</button>
+          </div>
         </div>
+        <div id="reportList" class="kakao-feed"></div>
       </div>
-      <div id="reportList" class="report-list"></div>
     </section>
 
-    <!-- TAB 3: 💬 지시 & 논의 (대표 전용) -->
+    <!-- TAB 3: 💬 지시 & 논의 (카톡 1:1 대화방 스타일) -->
     <section id="tab-chat" class="tab-panel ceo-only">
-      <div class="chat-layout">
-        <!-- 좌측: 팀장 3인 선택 + 뉴스 기록함 -->
-        <aside class="chat-sidebar">
-          <h3>💬 팀장 1:1 논의</h3>
-          <div id="chatTargets" class="target-list">
-            <button class="target-btn active" data-target="kang_siwoo">📣 강시우 (마케팅팀장)</button>
-            <button class="target-btn" data-target="han_doyoon">💼 한도윤 (비즈니스팀장)</button>
-            <button class="target-btn" data-target="choi_jinhyuk">🛡️ 최진혁 (인사총무팀장)</button>
-          </div>
-
-          <div class="card news-triage-box">
-            <h4>📰 뉴스·이슈 기록</h4>
-            <input id="newsTitleInput" type="text" placeholder="이슈 제목" />
-            <select id="newsTierSelect">
-              <option value="IMMEDIATE">🟢 바로적용</option>
-              <option value="LATER">🟡 추후 적용</option>
-              <option value="REFERENCE">⚪ 참고</option>
-              <option value="DISCARD">🔴 버릴것</option>
-            </select>
-            <textarea id="newsContentInput" rows="2" placeholder="핵심 요약 및 방향"></textarea>
-            <button id="triageNewsBtn" class="btn btn-sm btn-primary" style="width:100%;">💾 기록 저장</button>
-            <div id="newsTriageList" class="triage-list"></div>
-          </div>
-        </aside>
-
-        <!-- 우측: 채팅창 & 업무 지시 전환 -->
-        <div class="chat-main">
-          <div class="chat-main-header">
-            <strong id="activeChatTitle">📣 강시우 (마케팅팀장)</strong>
-            <button id="convertTaskBtn" class="btn btn-sm btn-accent">📌 업무 지시로 전환</button>
-          </div>
-          <div id="chatMessages" class="chat-messages"></div>
-          <form id="chatForm" class="chat-input-bar">
-            <input id="chatInput" type="text" placeholder="논의할 내용이나 업무 아이디어를 입력하세요..." required />
-            <button type="submit" class="btn btn-primary">전송</button>
-          </form>
-        </div>
+      <div class="kakao-target-strip" id="chatTargets">
+        <button class="target-pill active" data-target="kang_siwoo">📣 강시우 <small>마케팅</small></button>
+        <button class="target-pill" data-target="han_doyoon">💼 한도윤 <small>비즈니스</small></button>
+        <button class="target-pill" data-target="choi_jinhyuk">🛡️ 최진혁 <small>인사총무</small></button>
       </div>
+
+      <div class="kakao-shell kakao-chat-shell">
+        <div class="kakao-topbar">
+          <div class="kakao-room-title">
+            <span id="activeChatAvatar" class="kakao-room-avatar">📣</span>
+            <div>
+              <strong id="activeChatTitle">강시우 (마케팅팀장)</strong>
+              <small>1:1 업무 논의</small>
+            </div>
+          </div>
+          <button id="convertTaskBtn" class="btn btn-sm btn-accent">📌 업무 지시</button>
+        </div>
+
+        <div id="chatMessages" class="kakao-feed"></div>
+
+        <form id="chatForm" class="kakao-input-bar">
+          <input id="chatInput" type="text" placeholder="메시지를 입력하세요..." required />
+          <button type="submit" class="btn kakao-send-btn">전송</button>
+        </form>
+      </div>
+
+      <!-- 뉴스 기록함 (접이식) -->
+      <details class="card news-accordion">
+        <summary>📰 뉴스·이슈 기록함 (펼치기)</summary>
+        <div class="news-triage-box" style="margin-top:10px;">
+          <input id="newsTitleInput" type="text" placeholder="이슈 제목" />
+          <select id="newsTierSelect">
+            <option value="IMMEDIATE">🟢 바로적용</option>
+            <option value="LATER">🟡 추후 적용</option>
+            <option value="REFERENCE">⚪ 참고</option>
+            <option value="DISCARD">🔴 버릴것</option>
+          </select>
+          <textarea id="newsContentInput" rows="2" placeholder="핵심 요약 및 방향"></textarea>
+          <button id="triageNewsBtn" class="btn btn-sm btn-primary" style="width:100%;">💾 기록 저장</button>
+          <div id="newsTriageList" class="triage-list"></div>
+        </div>
+      </details>
     </section>
 
     <!-- TAB 4: 🗂️ 자산 & 브리핑 아카이브 (대표 전용) -->
@@ -321,9 +333,34 @@
     </div>
   </div>
 
+  <!-- CCTV 부서 확대 전용 팝업 모달 -->
+  <div id="cctvModal" class="modal cctv-modal hidden">
+    <div class="cctv-modal-box">
+      <div class="cctv-modal-header">
+        <div class="cctv-rec-title">
+          <span class="rec-dot"></span>
+          <strong id="cctvModalTitle">CCTV LIVE</strong>
+        </div>
+        <button type="button" class="btn btn-sm btn-outline close-modal" id="closeCctvBtn">✕ 닫기</button>
+      </div>
+      <div class="cctv-modal-canvas-wrap">
+        <canvas id="cctvCanvas" width="760" height="460"></canvas>
+      </div>
+      <div class="cctv-modal-switcher" id="cctvModalSwitcher">
+        <button type="button" class="cctv-btn" data-room="marketing">📹 마케팅실</button>
+        <button type="button" class="cctv-btn" data-room="business">📹 비즈니스실</button>
+        <button type="button" class="cctv-btn" data-room="hr">📹 인사총무</button>
+        <button type="button" class="cctv-btn" data-room="meeting">📹 회의실</button>
+        <button type="button" class="cctv-btn" data-room="ceo">📹 대표실</button>
+        <button type="button" class="cctv-btn" data-room="lounge">📹 휴게실</button>
+        <button type="button" class="cctv-btn" data-room="lobby">📹 경비초소</button>
+      </div>
+    </div>
+  </div>
+
   <!-- 토스트 알림 -->
   <div id="toast" class="toast hidden"></div>
 
-  <script type="module" src="./app.js?v=6"></script>
+  <script type="module" src="./app.js?v=7"></script>
 </body>
 </html>
