@@ -542,18 +542,36 @@ body {
 }
 
 .msg {
-  max-width: 82%;
+  max-width: 88%;
   padding: 10px 14px;
   border-radius: 12px;
   font-size: 13px;
-  line-height: 1.55;
-  white-space: pre-wrap;
+  line-height: 1.6;
+  word-break: break-word;
+}
+
+.msg .md-h,
+.report-box .md-h {
+  font-size: 14px;
+  font-weight: 800;
+  color: #e2e8f0;
+  margin: 8px 0 4px;
+}
+
+.msg .md-code,
+.report-box .md-code {
+  background: rgba(99, 102, 241, 0.2);
+  padding: 1px 5px;
+  border-radius: 4px;
+  font-family: monospace;
+  font-size: 12px;
 }
 
 .msg.ceo {
   align-self: flex-end;
   background: var(--primary);
   color: #fff;
+  white-space: pre-wrap;
 }
 
 .msg.ai {
@@ -564,9 +582,23 @@ body {
 
 .chat-input-bar {
   display: flex;
+  align-items: center;
   gap: 8px;
-  padding: 12px;
+  padding: 10px 12px;
   border-top: 1px solid var(--border);
+  width: 100%;
+}
+
+.chat-input-bar input {
+  flex: 1 1 auto;
+  min-width: 0;
+  width: auto;
+}
+
+.chat-input-bar button {
+  flex: 0 0 auto;
+  white-space: nowrap;
+  min-width: 60px;
 }
 
 /* 아카이브 */

@@ -318,13 +318,13 @@ function renderReports() {
         </div>
         <div>
           <small class="hint">📝 팀원 초안 (${t.assigned_member || '-'})</small>
-          <div class="report-box">${escapeHtml(t.member_draft || '초안 작성 중...')}</div>
+          <div class="report-box">${renderMarkdown(t.member_draft || '초안 작성 중...')}</div>
         </div>
         ${
           t.leader_review
             ? `<div>
                 <small class="hint">✅ 팀장 1차 검수 의견 (${t.reviewer_leader || '-'})</small>
-                <div class="report-box leader">${escapeHtml(t.leader_review)}</div>
+                <div class="report-box leader">${renderMarkdown(t.leader_review)}</div>
               </div>`
             : ''
         }
@@ -413,7 +413,7 @@ function renderChatMessages() {
   const list = state.chatHistory[state.activeChatTarget] || [];
   const box = document.getElementById('chatMessages');
   box.innerHTML = list
-    .map((m) => `<div class="msg ${m.sender}">${escapeHtml(m.message)}</div>`)
+    .map((m) => `<div class="msg ${m.sender}">${m.sender === 'ai' ? renderMarkdown(m.message) : escapeHtml(m.message)}</div>`)
     .join('');
   box.scrollTop = box.scrollHeight;
 }
@@ -860,6 +860,18 @@ function escapeHtml(str) {
     .replaceAll('<', '&lt;')
     .replaceAll('>', '&gt;')
     .replaceAll('"', '&quot;');
+}
+
+function renderMarkdown(str) {
+  let html = escapeHtml(str || '');
+  html = html.replace(/^###\s+(.+)$/gm, '<h4 class="md-h">$1</h4>');
+  html = html.replace(/^##\s+(.+)$/gm, '<h3 class="md-h">$1</h3>');
+  html = html.replace(/^#\s+(.+)$/gm, '<h3 class="md-h">$1</h3>');
+  html = html.replace(/\*\*(.+?)\*\*/g, '<strong>$1</strong>');
+  html = html.replace(/`([^`]+)`/g, '<code class="md-code">$1</code>');
+  html = html.replace(/^\s*[\*\-]\s+/gm, '• ');
+  html = html.replace(/\n/g, '<br/>');
+  return html;
 }
 
 init();
