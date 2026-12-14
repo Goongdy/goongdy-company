@@ -20,6 +20,8 @@ const state = {
   guestPasses: [],
   newsTriage: [],
   companyAssets: [],
+  departmentLogs: [],
+  activeDeptRoom: null,
   activeReportFilter: 'PENDING_CEO',
   activeChatTarget: 'kang_siwoo',
   huddleLogs: [],
@@ -156,7 +158,7 @@ async function fetchLiveData() {
   if (staff) state.staff = staff;
 
   if (state.user && !state.guestName) {
-    const [tasksRes, logsRes, passesRes, newsRes, booksRes, briefingsRes, chatsRes, assetsRes] = await Promise.all([
+    const [tasksRes, logsRes, passesRes, newsRes, booksRes, briefingsRes, chatsRes, assetsRes, deptLogsRes] = await Promise.all([
       state.supabase.from('tasks').select('*').order('created_at', { ascending: false }).limit(50),
       state.supabase.from('security_logs').select('*').order('created_at', { ascending: false }).limit(30),
       state.supabase.from('guest_passes').select('*').order('created_at', { ascending: false }),
@@ -165,6 +167,7 @@ async function fetchLiveData() {
       state.supabase.from('daily_briefings').select('*').order('briefing_date', { ascending: false }).limit(5),
       state.supabase.from('chat_messages').select('target_staff_id, sender, message, created_at').order('created_at', { ascending: true }).limit(150),
       state.supabase.from('company_assets').select('*').order('priority', { ascending: true }),
+      state.supabase.from('department_logs').select('*').order('created_at', { ascending: true }).limit(200),
     ]);
 
     if (tasksRes.data) state.tasks = tasksRes.data;
@@ -173,6 +176,7 @@ async function fetchLiveData() {
     if (newsRes.data) state.newsTriage = newsRes.data;
     if (booksRes.data) renderManuscripts(booksRes.data);
     if (assetsRes.data) state.companyAssets = assetsRes.data;
+    if (deptLogsRes.data) state.departmentLogs = deptLogsRes.data;
     if (briefingsRes.data) {
       state.huddleLogs = briefingsRes.data;
       renderHuddleLogs();
@@ -202,6 +206,7 @@ function subscribeRealtime() {
     .channel('goongdy-live')
     .on('postgres_changes', { event: '*', schema: 'public', table: 'staff_status' }, () => fetchLiveData())
     .on('postgres_changes', { event: '*', schema: 'public', table: 'tasks' }, () => fetchLiveData())
+    .on('postgres_changes', { event: '*', schema: 'public', table: 'department_logs' }, () => fetchLiveData())
     .on('postgres_changes', { event: 'INSERT', schema: 'public', table: 'security_logs' }, () => fetchLiveData())
     .subscribe();
 }
@@ -223,6 +228,8 @@ function renderAll() {
   renderNewsTriage();
   renderGuestPasses();
   renderCompanyAssets();
+  renderDeptChatList();
+  if (state.activeDeptRoom) renderDeptRoomMessages();
 }
 
 function renderStaffGrid() {
@@ -308,10 +315,15 @@ function renderReports() {
   const badge = document.getElementById('pendingBadge');
   badge.textContent = String(pendingCount);
   badge.classList.toggle('hidden', pendingCount === 0);
+  const mobPending = document.getElementById('mobilePendingBadge');
+  if (mobPending) {
+    mobPending.textContent = String(pendingCount);
+    mobPending.classList.toggle('hidden', pendingCount === 0);
+  }
 
   const filtered = state.tasks.filter((t) => {
     if (state.activeReportFilter === 'PENDING_CEO') return t.status === 'PENDING_CEO';
-    if (state.activeReportFilter === 'IN_PROGRESS') return ['ASSIGNED', 'DRAFTING', 'LEADER_REVIEW'].includes(t.status);
+    if (state.activeReportFilter === 'IN_PROGRESS') return ['ASSIGNED', 'RESEARCHING', 'DRAFTING', 'LEADER_REVIEW', 'REVISION_NEEDED'].includes(t.status);
     if (state.activeReportFilter === 'APPROVED') return ['APPROVED', 'EXECUTED'].includes(t.status);
     return t.status === 'REJECTED';
   });
@@ -412,33 +424,52 @@ function renderReports() {
 }
 
 async function handleDecision(taskId, decision, feedback = '') {
+  const taskObj = state.tasks.find((item) => item.id === taskId);
+
   if (state.isDemo) {
-    const t = state.tasks.find((item) => item.id === taskId);
-    if (!t) return;
-    t.status = decision === 'APPROVED' ? 'EXECUTED' : 'REJECTED';
-    t.ceo_feedback = feedback;
-    if (decision === 'APPROVED') {
-      t.execution_result =
-        t.asset_category === '25Hz'
-          ? '[데모] 대표 승인 완료 → Meta Graph API 25Hz 계정 게시 큐 등록됨'
-          : '[데모] 대표 승인 완료 → 최종 확정 처리됨';
-    }
+    if (!taskObj) return;
+    taskObj.status = decision === 'APPROVED' ? 'EXECUTED' : 'REVISION_NEEDED';
+    taskObj.ceo_feedback = feedback;
     renderReports();
-    showToast(decision === 'APPROVED' ? '✅ 최종 승인 및 실행 완료!' : '↩️ 반려 처리되었습니다.');
+    showToast(decision === 'APPROVED' ? '✅ 최종 승인 및 실행 완료!' : '↩️ 반려 지시가 부서톡에 전달되었습니다.');
+    return;
+  }
+
+  // 반려 시: REVISION_NEEDED 전환 + 부서톡에 [대표 반려 지시] 자동 등록 -> 다음 워커 주기에 팀원 재수정
+  if (decision === 'REJECTED') {
+    await state.supabase
+      .from('tasks')
+      .update({
+        status: 'REVISION_NEEDED',
+        ceo_feedback: feedback || '대표님 반려 — 내용 보완 후 재상신 바랍니다.',
+        updated_at: new Date().toISOString(),
+      })
+      .eq('id', taskId);
+
+    if (taskObj?.department) {
+      await state.supabase.from('department_logs').insert({
+        department: taskObj.department,
+        task_id: taskId,
+        sender_id: 'ceo',
+        sender_name: '대표',
+        sender_role: '대표',
+        message_type: 'REJECT',
+        content: `🚨 **[대표 반려 지시] ${taskObj.title}**\n${feedback || '내용을 보완하여 재상신해 주세요.'}`,
+        is_read: true,
+      });
+    }
+    showToast('↩️ 반려 지시가 부서톡에 등록되었습니다. 담당 팀원이 재수정에 착수합니다.');
+    await fetchLiveData();
     return;
   }
 
   await state.supabase
     .from('tasks')
-    .update({ status: decision, ceo_feedback: feedback, updated_at: new Date().toISOString() })
+    .update({ status: 'APPROVED', ceo_feedback: feedback, updated_at: new Date().toISOString() })
     .eq('id', taskId);
 
-  if (decision === 'APPROVED') {
-    showToast('✅ 최종 승인 완료! 실행 파이프라인을 호출합니다...');
-    await state.supabase.functions.invoke('execute-approved', { body: { task_id: taskId } });
-  } else {
-    showToast('↩️ 반려 사유가 담당 팀장에게 전달되었습니다.');
-  }
+  showToast('✅ 최종 승인 완료! 실행 파이프라인을 호출합니다...');
+  await state.supabase.functions.invoke('execute-approved', { body: { task_id: taskId } });
   await fetchLiveData();
 }
 
@@ -866,11 +897,15 @@ function bindActions() {
     }
 
     document.getElementById('taskModal').classList.add('hidden');
-    showToast('📌 업무 하달 중... (팀원 작업 → 팀장 1차 검수 자동 진행)');
-    await state.supabase.functions.invoke('ai-orchestrator', {
-      body: { action: 'run_task_pipeline', title, asset_category, department, assigned_member: member, reviewer_leader: leader, instruction },
+    const { data, error } = await state.supabase.functions.invoke('ai-orchestrator', {
+      body: { action: 'queue_task', title, asset_category, department, assigned_member: member, reviewer_leader: leader, instruction },
     });
     e.target.reset();
+    if (error || data?.error) {
+      showToast(`⚠️ 업무 하달 실패: ${await extractFunctionError(data, error)}`);
+    } else {
+      showToast('📌 업무가 하달되었습니다! 담당 팀원이 자료조사에 착수합니다 (예상 5~15분 · [부서톡] 확인)');
+    }
     await fetchLiveData();
   });
 
@@ -893,6 +928,56 @@ function bindActions() {
   });
 
   document.getElementById('refreshBriefingsBtn').addEventListener('click', loadBriefingArchive);
+
+  // 부서톡 뒤로가기 / 대표 한마디 / 워커 수동 1단계 실행
+  document.getElementById('deptBackBtn').addEventListener('click', () => {
+    state.activeDeptRoom = null;
+    document.getElementById('deptChatRoomView').classList.add('hidden');
+    document.getElementById('deptChatListView').classList.remove('hidden');
+    renderDeptChatList();
+  });
+
+  document.getElementById('deptCommentForm').addEventListener('submit', async (e) => {
+    e.preventDefault();
+    const input = document.getElementById('deptCommentInput');
+    const text = input.value.trim();
+    if (!text || !state.activeDeptRoom) return;
+    input.value = '';
+
+    const msgObj = {
+      department: state.activeDeptRoom,
+      sender_id: 'ceo',
+      sender_name: '대표',
+      sender_role: '대표',
+      message_type: 'CEO_COMMENT',
+      content: text,
+      is_read: true,
+      created_at: new Date().toISOString(),
+    };
+
+    if (state.isDemo) {
+      state.departmentLogs.push(msgObj);
+      renderDeptRoomMessages();
+      return;
+    }
+
+    await state.supabase.from('department_logs').insert(msgObj);
+    await fetchLiveData();
+  });
+
+  document.getElementById('runWorkerNowBtn').addEventListener('click', async () => {
+    if (state.isDemo) return showToast('실시간 연결 후 백그라운드 워커가 동작합니다.');
+    showToast('⚡ 백그라운드 워커 1단계를 수동 실행 중입니다...');
+    const { data, error } = await state.supabase.functions.invoke('task-worker', { body: {} });
+    if (error || data?.error) {
+      showToast(`⚠️ 워커 실행 오류: ${await extractFunctionError(data, error)}`);
+    } else if (data?.status === 'IDLE') {
+      showToast('☕ 현재 처리 대기 중인 업무가 없습니다.');
+    } else {
+      showToast(`✅ 워커 1단계 완료 (${data?.step})! [부서톡] 또는 [결재] 탭을 확인하세요.`);
+      await fetchLiveData();
+    }
+  });
 
   // 직원 능동 제안 받기 ([아이디어 제안] + [기초정보 수정 제안] -> 결재함 상신)
   document.getElementById('proposeBtn').addEventListener('click', async () => {
@@ -1071,7 +1156,7 @@ function openArtifactViewer(artifact) {
 
   const renderBody = () => {
     let mediaHtml = '';
-    if (media.length) {
+    if (media.length > 0) {
       mediaHtml = `<div class="media-grid">
         ${media
           .map(
@@ -1098,8 +1183,9 @@ function openArtifactViewer(artifact) {
     } else if (hasHtml && activeView === 'html') {
       mainContent = `<pre class="md-pre"><code>${escapeHtml(artifact.html)}</code></pre>`;
     } else {
-      const reviewBlock = artifact.leaderReview
-        ? `<div class="md-quote"><strong>✅ 팀장 1차 검수 의견</strong><br/>${renderMarkdown(artifact.leaderReview)}</div>`
+      const reviewText = String(artifact.leaderReview || '').trim();
+      const reviewBlock = reviewText
+        ? `<div class="md-quote"><strong>✅ 팀장 1차 검수 의견</strong><br/>${renderMarkdown(reviewText)}</div>`
         : '';
       mainContent = `${reviewBlock}<div>${renderMarkdown(artifact.text || '(본문 없음)')}</div>`;
     }
@@ -1136,6 +1222,13 @@ function openArtifactViewer(artifact) {
     };
   });
 
+  // 대표 피드백 입력창 표시 (결재 대기 건일 때만)
+  const feedbackWrap = document.getElementById('artFeedbackWrap');
+  const feedbackInput = document.getElementById('artCeoFeedback');
+  const isPendingApproval = Boolean(artifact.taskId && artifact.taskStatus === 'PENDING_CEO');
+  feedbackWrap.classList.toggle('hidden', !isPendingApproval);
+  feedbackInput.value = '';
+
   // 하단 1클릭 액션 버튼 구성
   const buttons = [];
   if (artifact.text) {
@@ -1146,7 +1239,7 @@ function openArtifactViewer(artifact) {
     buttons.push(`<button type="button" class="btn btn-sm btn-primary" id="artCopyHtml">📋 완성형 HTML 복사</button>`);
     buttons.push(`<button type="button" class="btn btn-sm btn-outline" id="artDownloadHtml">⬇️ .html 다운로드</button>`);
   }
-  if (artifact.taskId && artifact.taskStatus === 'PENDING_CEO') {
+  if (isPendingApproval) {
     buttons.push(`<button type="button" class="btn btn-sm btn-success" id="artApprove">✅ 최종 승인 및 실행</button>`);
     buttons.push(`<button type="button" class="btn btn-sm btn-danger" id="artReject">↩️ 반려</button>`);
   }
@@ -1169,15 +1262,19 @@ function openArtifactViewer(artifact) {
     downloadTextFile(fname, artifact.html, 'text/html;charset=utf-8');
   });
   footerEl.querySelector('#artApprove')?.addEventListener('click', async () => {
+    const comment = feedbackInput.value.trim();
     modal.classList.add('hidden');
-    await handleDecision(artifact.taskId, 'APPROVED');
+    await handleDecision(artifact.taskId, 'APPROVED', comment);
   });
   footerEl.querySelector('#artReject')?.addEventListener('click', async () => {
-    const reason = prompt('반려 사유 및 수정 지시 사항을 입력하세요:');
-    if (reason !== null) {
-      modal.classList.add('hidden');
-      await handleDecision(artifact.taskId, 'REJECTED', reason);
+    const reason = feedbackInput.value.trim();
+    if (!reason) {
+      feedbackInput.focus();
+      showToast('⚠️ 반려 사유나 수정 지시사항을 입력창에 적어주세요.');
+      return;
     }
+    modal.classList.add('hidden');
+    await handleDecision(artifact.taskId, 'REJECTED', reason);
   });
 
   renderBody();
@@ -1198,11 +1295,178 @@ function downloadTextFile(filename, content, mimeType) {
 }
 
 // ============================================================================
+// [🗨️ 부서톡] 카카오톡 채팅목록 -> 대화방 입장 시스템
+// ============================================================================
+const DEPT_ROOMS = [
+  { id: '마케팅팀', title: '마케팅팀 업무방', icon: '📢', members: '강시우 팀장 · 윤하늘 팀원' },
+  { id: '비즈니스팀', title: '비즈니스팀 업무방', icon: '💼', members: '한도윤 팀장 · 오지훈 팀원' },
+  { id: '인사총무팀', title: '인사총무팀 업무방', icon: '🛡️', members: '최진혁 팀장 · 조은비 팀원' },
+];
+
+const MSG_TYPE_LABELS = {
+  RESEARCH: '🔍 자료조사 착수',
+  DRAFT_REPORT: '📝 1차 초안 보고',
+  REJECT: '🚨 반려 지시',
+  REVISION: '🔄 수정본 보고',
+  APPROVE: '✅ 결재함 상신',
+  CEO_COMMENT: '👑 대표 코멘트',
+};
+
+function renderDeptChatList() {
+  const listEl = document.getElementById('deptRoomList');
+  if (!listEl) return;
+
+  let totalUnread = 0;
+
+  listEl.innerHTML = DEPT_ROOMS.map((room) => {
+    const logs = state.departmentLogs.filter((l) => l.department === room.id);
+    const unread = logs.filter((l) => !l.is_read).length;
+    totalUnread += unread;
+    const latest = logs[logs.length - 1];
+    const preview = latest
+      ? `${latest.sender_name}: ${String(latest.content || '').replace(/[#*>`\n]/g, ' ').trim()}`
+      : '아직 대화가 없습니다. 업무를 지시하면 실시간으로 기록됩니다.';
+    const timeStr = latest ? formatTimeShort(latest.created_at) : '';
+
+    return `
+      <div class="dept-room-item" data-dept="${room.id}">
+        <div class="dept-room-icon">${room.icon}</div>
+        <div class="dept-room-mid">
+          <div class="dept-room-title-row">
+            <strong>${room.title}</strong>
+            <span class="dept-member-cnt">2</span>
+          </div>
+          <div class="dept-room-preview">${escapeHtml(preview)}</div>
+        </div>
+        <div class="dept-room-right">
+          <span class="k-time">${timeStr}</span>
+          ${unread > 0 ? `<span class="dept-unread-pill">${unread}</span>` : ''}
+        </div>
+      </div>`;
+  }).join('');
+
+  // 상단/하단 안읽음 총 카운트 배지 갱신
+  const deskBadge = document.getElementById('deptUnreadBadge');
+  const mobBadge = document.getElementById('mobileDeptBadge');
+  if (deskBadge) {
+    deskBadge.textContent = String(totalUnread);
+    deskBadge.classList.toggle('hidden', totalUnread === 0);
+  }
+  if (mobBadge) {
+    mobBadge.textContent = String(totalUnread);
+    mobBadge.classList.toggle('hidden', totalUnread === 0);
+  }
+
+  listEl.querySelectorAll('.dept-room-item').forEach((item) => {
+    item.addEventListener('click', () => openDeptRoom(item.dataset.dept));
+  });
+}
+
+async function openDeptRoom(deptId) {
+  state.activeDeptRoom = deptId;
+  const room = DEPT_ROOMS.find((r) => r.id === deptId);
+  if (!room) return;
+
+  document.getElementById('deptRoomAvatar').textContent = room.icon;
+  document.getElementById('deptRoomTitle').textContent = room.title;
+  document.getElementById('deptRoomMembers').textContent = room.members;
+
+  document.getElementById('deptChatListView').classList.add('hidden');
+  document.getElementById('deptChatRoomView').classList.remove('hidden');
+
+  // 읽음 처리 (is_read = true)
+  state.departmentLogs.forEach((l) => {
+    if (l.department === deptId) l.is_read = true;
+  });
+  if (!state.isDemo && state.supabase) {
+    await state.supabase
+      .from('department_logs')
+      .update({ is_read: true })
+      .eq('department', deptId)
+      .eq('is_read', false);
+  }
+
+  renderDeptChatList();
+  renderDeptRoomMessages();
+}
+
+function renderDeptRoomMessages() {
+  const deptId = state.activeDeptRoom;
+  if (!deptId) return;
+
+  // 현재 부서의 활성 업무 상태 배지
+  const activeTask = state.tasks.find(
+    (t) => t.department === deptId && ['RESEARCHING', 'LEADER_REVIEW', 'REVISION_NEEDED'].includes(t.status)
+  );
+  const statusEl = document.getElementById('deptRoomStatusBadge');
+  if (activeTask) {
+    statusEl.textContent = formatStatusKr(activeTask.status);
+    statusEl.className = 'status-pill status-WORKING';
+  } else {
+    statusEl.textContent = '대기 중';
+    statusEl.className = 'status-pill status-OFF_DUTY';
+  }
+
+  const box = document.getElementById('deptRoomMessages');
+  const logs = state.departmentLogs.filter((l) => l.department === deptId);
+  if (!logs.length) {
+    box.innerHTML = '<div class="k-row"><div class="k-avatar">🗨️</div><div class="k-col"><span class="k-sender">시스템</span><div class="k-bubble other">아직 진행 중인 업무 대화가 없습니다. [지시] 탭에서 업무를 하달하면 팀원의 웹 조사·초안과 팀장의 검수·반려 과정이 여기에 실시간 중계됩니다.</div></div></div>';
+    return;
+  }
+
+  box.innerHTML = logs
+    .map((m) => {
+      const isMe = m.sender_id === 'ceo';
+      const typeLabel = MSG_TYPE_LABELS[m.message_type] || '';
+      const sourcesHtml = Array.isArray(m.sources) && m.sources.length > 0
+        ? `<div class="source-links-box">${m.sources
+            .map((s) => `<a class="source-link-chip" href="${escapeHtml(s.url)}" target="_blank" rel="noopener">🌐 ${escapeHtml(s.title || s.url)}</a>`)
+            .join('')}</div>`
+        : '';
+
+      if (isMe) {
+        return `
+        <div class="k-row me">
+          <div class="k-col">
+            <div class="k-bubble-wrap">
+              <div class="k-bubble me">
+                ${typeLabel ? `<div><span class="k-type-badge ${m.message_type}">${typeLabel}</span></div>` : ''}
+                <div>${renderMarkdown(m.content)}</div>
+              </div>
+              <span class="k-time">${formatTimeShort(m.created_at)}</span>
+            </div>
+          </div>
+        </div>`;
+      }
+
+      const avatar = m.sender_role === '팀장' ? '👔' : '💻';
+      return `
+      <div class="k-row">
+        <div class="k-avatar">${avatar}</div>
+        <div class="k-col" style="max-width:85%;">
+          <span class="k-sender">${escapeHtml(m.sender_name)} (${escapeHtml(m.sender_role)})</span>
+          <div class="k-bubble-wrap">
+            <div class="k-bubble other">
+              ${typeLabel ? `<div><span class="k-type-badge ${m.message_type}">${typeLabel}</span></div>` : ''}
+              <div>${renderMarkdown(m.content)}</div>
+              ${sourcesHtml}
+            </div>
+            <span class="k-time">${formatTimeShort(m.created_at)}</span>
+          </div>
+        </div>
+      </div>`;
+    })
+    .join('');
+
+  box.scrollTop = box.scrollHeight;
+}
+
+// ============================================================================
 // 유틸리티
 // ============================================================================
 function updateAuthUi() {
   const btn = document.getElementById('authBtn');
-  btn.textContent = state.user ? '🚪 대표 퇴근(로그아웃)' : '🔐 대표 로그인';
+  btn.textContent = state.user ? '🚪 퇴근' : '🔐 로그인';
 }
 
 function updateNightButtonLabel() {
@@ -1291,8 +1555,10 @@ function formatStatusKr(code) {
     NIGHT_WATCH: '야간당직',
     OFF_DUTY: '퇴근',
     ASSIGNED: '배정됨',
+    RESEARCHING: '자료조사 중',
     DRAFTING: '작성중',
-    LEADER_REVIEW: '팀장검수',
+    LEADER_REVIEW: '팀장 검수 중',
+    REVISION_NEEDED: '수정 중',
     PENDING_CEO: '결재대기',
     APPROVED: '승인됨',
     EXECUTED: '실행완료',

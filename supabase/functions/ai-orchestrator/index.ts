@@ -43,6 +43,12 @@ function formatCompanyAssets(assets: Array<Record<string, unknown>> | null): str
     .join('\n');
 }
 
+const DEPT_BY_LEADER: Record<string, { dept: string; member: string; leaderName: string }> = {
+  kang_siwoo:   { dept: '마케팅팀',   member: 'yoon_haneul', leaderName: '강시우' },
+  han_doyoon:   { dept: '비즈니스팀', member: 'oh_jihoon',   leaderName: '한도윤' },
+  choi_jinhyuk: { dept: '인사총무팀', member: 'cho_eunbi',   leaderName: '최진혁' },
+};
+
 const PERSONAS: Record<string, string> = {
   coo_naisa: `너는 Goongdy Company의 이사(COO/CD) '나이사'다. 제1원칙은 '이윤 추구(Profit First)'다. 대표의 아이디어에 대해 실질적 매출 전환, 트래픽 유입, 비용 절감 관점에서 냉철하게 제안·반박·리스크를 지적한다.`,
   kang_siwoo: `너는 Goongdy Company 마케팅팀장 '강시우(34세)'다. 25Hz(해일·무영·이겸·도결·단우) 청춘밴드 서사와 「귀신은 과학이다」 바이럴을 총괄한다. 감성적 서사와 냉정한 데이터(후킹·전환율·SEO)의 균형을 중시하며, AI 티가 나거나 이윤과 무관한 초안은 단호히 반려한다.`,
@@ -95,38 +101,28 @@ Deno.serve(async (req) => {
     const payload = await req.json();
     const { action } = payload;
 
-    // 1) 대표 ↔ 팀장 1:1 논의 (실제 DB 기반 사실 보고 + 수치 날조 절대 금지)
+    // 1) 대표 ↔ 팀장 1:1 방향 논의 (즉석 결과물 생성 금지 + 부서 자산 엄격 분리)
     if (action === 'chat') {
       const { target_staff_id, message } = payload;
       const persona = PERSONAS[target_staff_id] || PERSONAS.kang_siwoo;
+      const leaderMeta = DEPT_BY_LEADER[target_staff_id] || DEPT_BY_LEADER.kang_siwoo;
 
-      // 실제 Supabase DB 현황 + 사내 자산 마스터북 조회
-      const [assetsRes, tasksRes, briefingsRes, booksRes, newsRes, historyRes] = await Promise.all([
-        supabase.from('company_assets').select('*').order('priority', { ascending: true }),
-        supabase.from('tasks').select('title, department, asset_category, status, created_at').order('created_at', { ascending: false }).limit(15),
-        supabase.from('daily_briefings').select('briefing_date, raw_github_md').order('briefing_date', { ascending: false }).limit(1),
-        supabase.from('book_manuscripts').select('chapter_num, chapter_title, status').order('chapter_num', { ascending: true }),
-        supabase.from('news_triage').select('title, tier, coo_analysis').order('created_at', { ascending: false }).limit(5),
+      // 해당 부서 소속 자산만 엄격 필터링 (타 부서 월권 원천 차단)
+      const [assetsRes, tasksRes, historyRes] = await Promise.all([
+        leaderMeta.dept === '인사총무팀'
+          ? Promise.resolve({ data: [] })
+          : supabase.from('company_assets').select('*').eq('department', leaderMeta.dept).order('priority', { ascending: true }),
+        supabase.from('tasks').select('title, department, asset_category, status, created_at').eq('department', leaderMeta.dept).order('created_at', { ascending: false }).limit(10),
         supabase.from('chat_messages').select('sender, message').eq('target_staff_id', target_staff_id).order('created_at', { ascending: false }).limit(6),
       ]);
 
-      const assetsContext = formatCompanyAssets(assetsRes.data);
+      const assetsContext = leaderMeta.dept === '인사총무팀'
+        ? '(인사총무팀 전담 영역: 전사 일정, API 호출 한도, 저작권/약관 심의, AI 직원 품질 평가)'
+        : formatCompanyAssets(assetsRes.data);
 
       const realTasks = tasksRes.data?.length
-        ? tasksRes.data.map((t) => `- [${t.status}] (${t.department}/${t.asset_category}) ${t.title}`).join('\n')
-        : '(현재 DB에 등록된 업무 0건)';
-
-      const latestBriefing = briefingsRes.data?.[0]
-        ? `[${briefingsRes.data[0].briefing_date}]\n${String(briefingsRes.data[0].raw_github_md || '').slice(0, 600)}`
-        : '(아직 DB에 수집된 야간 브리핑 없음)';
-
-      const realBooks = booksRes.data?.length
-        ? booksRes.data.map((b) => `- ${b.chapter_num}장: ${b.chapter_title} (${b.status})`).join('\n')
-        : '(아직 하달된 차기작 원고 0건)';
-
-      const realNews = newsRes.data?.length
-        ? newsRes.data.map((n) => `- [${n.tier}] ${n.title}`).join('\n')
-        : '(기록된 뉴스 없음)';
+        ? tasksRes.data.map((t) => `- [${t.status}] (${t.asset_category}) ${t.title}`).join('\n')
+        : '(현재 우리 부서에 등록된 진행 업무가 0건입니다)';
 
       const prevChat = (historyRes.data || [])
         .reverse()
@@ -141,26 +137,21 @@ Deno.serve(async (req) => {
 
       const groundedPrompt = `${ANTI_HALLUCINATION_RULES}
 
+[🚨 지시 탭 대화 절대 규칙 — 1:1 즉석 챗봇 폐기 & 부서 월권 금지]
+1. 너는 ${leaderMeta.dept} 소속이다. 아래 [${leaderMeta.dept} 전담 자산] 외의 타 부서 자산(마케팅팀: 25Hz·귀신은 과학이다 / 비즈니스팀: 차기작·음악왕·궁디스튜디오·월급관리 / 인사총무팀: 일정·API·저작권·품질)을 지시받으면 절대 처리하지 말고 "해당 자산은 OO팀 소관입니다. OO팀장에게 지시해 주십시오."라고 안내하라.
+2. 이 채팅창에서 절대 완성된 기획서·대본·HTML·긴 보고서를 즉석으로 쏟아내지 마라!
+3. 대표님과 방향성만 **3~5줄 이내**로 간결하게 논의하고, 실제 자료조사나 초안 작업이 필요하면 반드시 마지막에 "담당 팀원에게 자료조사 및 초안 작성을 지시하겠습니다. [업무 지시] 버튼을 눌러주시면 즉시 착수하겠습니다."라고 안내하라.
+
 [담당자 페르소나]
 ${persona}
 
-[사내 자산 마스터북 (company_assets) — 최우선 기준 팩트]
+[${leaderMeta.dept} 전담 자산]
 ${assetsContext}
 
-[실제 DB 현황 — 이 데이터만 사실로 인정할 것]
-■ 현재 등록된 업무(tasks):
+[${leaderMeta.dept} 실제 진행 업무(tasks)]
 ${realTasks}
 
-■ 최근 야간 브리핑(daily_briefings):
-${latestBriefing}
-
-■ 차기작 누적 원고(book_manuscripts):
-${realBooks}
-
-■ 최근 뉴스 분류 기록(news_triage):
-${realNews}
-
-■ 직전 대화 맥락:
+[직전 대화 맥락]
 ${prevChat || '(첫 대화)'}
 
 [대표님 메시지]
@@ -218,53 +209,11 @@ ${message}`;
       });
     }
 
-    // 3) 업무 지시 파이프라인 (팀원 초안 + 팀장 1차 검수 1회 통합 호출로 429 방어)
-    if (action === 'run_task_pipeline') {
+    // 3) 비동기 업무 지시 하달 (즉석 결과 생성 폐기 -> RESEARCHING 등록 후 백그라운드 워커 처리)
+    if (action === 'run_task_pipeline' || action === 'queue_task') {
       const { title, asset_category, department, assigned_member, reviewer_leader, instruction } = payload;
-      const memberPersona = PERSONAS[assigned_member] || '';
-      const leaderPersona = PERSONAS[reviewer_leader] || '';
 
-      const { data: assetsData } = await supabase.from('company_assets').select('*').order('priority', { ascending: true });
-      const assetsContext = formatCompanyAssets(assetsData);
-
-      // 도트 오피스 상태: 작업 중
-      await supabase
-        .from('staff_status')
-        .update({ status: 'WORKING', bubble_text: `${title.slice(0, 18)} 초안 작성 중`, updated_at: new Date().toISOString() })
-        .eq('id', assigned_member);
-
-      const needsBlogHtml = ['귀신은과학이다', '귀신은 과학이다'].includes(asset_category) || instruction.includes('블로그') || instruction.includes('티스토리');
-
-      const prompt = `${ANTI_HALLUCINATION_RULES}
-
-Goongdy Company의 2단계 실무 파이프라인을 1회 통합 실행하라.
-[제1원칙] 이윤 추구 (매출 전환, 트래픽 유입, 비용 절감 기여) + 당장 발행·실행 가능한 실물 산출물 작성.
-
-[사내 자산 마스터북 (company_assets)]
-${assetsContext}
-
-[팀원 페르소나] ${memberPersona}
-[팀장 페르소나] ${leaderPersona}
-
-[업무 제목] ${title}
-[관련 자산] ${asset_category}
-[대표/팀장 지시 사항] ${instruction}
-
-반드시 아래 JSON 형식으로만 출력하라:
-{
-  "deliverable_type": "${needsBlogHtml ? 'HTML' : 'TEXT'}",
-  "file_name": "${needsBlogHtml ? 'blog_post.html' : 'draft_output.md'}",
-  "member_draft": "팀원이 작성한 완성도 높은 실무 산출물 (필수 정보가 missing_info에 비어 있으면 임의 창작 대신 [대표님 확인 필요 항목]을 상단에 명시하고 가능한 범위의 실물 초안 작성)",
-  "html_payload": ${needsBlogHtml ? '"네이버 블로그/티스토리에 바로 붙여넣기 가능한 인라인 CSS 완성형 HTML 문자열"' : 'null'},
-  "media_urls": [],
-  "leader_review": "팀장의 1차 검수 의견 (이윤 추구·팩트 정확성·저작권 기준 평가 및 대표님 확인 필요 사항 요약)",
-  "leader_bubble": "팀장 도트 캐릭터 20자 이내 짧은 말풍선"
-}`;
-
-      const raw = await callGemini(prompt, 'gemini-3.5-flash-lite', true);
-      const parsed = JSON.parse(raw);
-
-      const { data: task } = await supabase
+      const { data: task, error: insertErr } = await supabase
         .from('tasks')
         .insert({
           title,
@@ -273,30 +222,44 @@ ${assetsContext}
           assigned_member,
           reviewer_leader,
           instruction,
-          deliverable_type: parsed.deliverable_type || (parsed.html_payload ? 'HTML' : 'TEXT'),
-          file_name: parsed.file_name || `${asset_category}_산출물.${parsed.html_payload ? 'html' : 'md'}`,
-          media_urls: Array.isArray(parsed.media_urls) ? parsed.media_urls : [],
-          member_draft: parsed.member_draft,
-          html_payload: parsed.html_payload || null,
-          leader_review: parsed.leader_review,
-          status: 'PENDING_CEO',
+          status: 'RESEARCHING',
+          revision_count: 0,
         })
         .select()
         .single();
 
-      // 도트 오피스 상태: 팀장 결재 대기 알림(!)
+      if (insertErr) throw insertErr;
+
+      // 부서톡에 업무 착수 알림 기록
+      const leaderMeta = DEPT_BY_LEADER[reviewer_leader] || { leaderName: '팀장' };
+      await supabase.from('department_logs').insert({
+        department,
+        task_id: task.id,
+        sender_id: reviewer_leader,
+        sender_name: leaderMeta.leaderName,
+        sender_role: '팀장',
+        message_type: 'RESEARCH',
+        content: `📌 **[신규 업무 하달] ${title}**\n대표님 지시가 내려왔습니다. 담당 팀원은 웹 자료조사 및 1차 초안 작성에 즉시 착수해 주세요.\n\n> 지시 내용: ${instruction}`,
+        is_read: false,
+      });
+
+      // 도트 오피스 상태: 팀원 자료조사 착수
       await supabase
         .from('staff_status')
         .update({
-          status: 'REVIEWING',
-          bubble_text: parsed.leader_bubble || '1차 검수 완료! 대표님 결재 대기 중',
+          status: 'WORKING',
+          bubble_text: `${title.slice(0, 14)} 자료조사 착수`,
           updated_at: new Date().toISOString(),
         })
-        .eq('id', reviewer_leader);
+        .eq('id', assigned_member);
 
-      return new Response(JSON.stringify({ task }), {
-        headers: { ...CORS_HEADERS, 'Content-Type': 'application/json' },
-      });
+      return new Response(
+        JSON.stringify({
+          task,
+          message: '업무가 하달되었습니다. 담당 팀원이 자료조사에 착수합니다 (예상 소요: 5~15분). 진행 과정은 [부서톡]에서 실시간 확인하실 수 있습니다.',
+        }),
+        { headers: { ...CORS_HEADERS, 'Content-Type': 'application/json' } }
+      );
     }
 
     // 4) 직원 능동 제안 보고 ([아이디어 제안] + [기초정보 수정 제안] -> 대표 결재함 상신)

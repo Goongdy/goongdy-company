@@ -80,6 +80,13 @@ body {
   display: flex;
   align-items: center;
   gap: 6px;
+  flex-shrink: 0;
+}
+
+.header-actions .btn {
+  white-space: nowrap;
+  flex-shrink: 0;
+  padding: 6px 10px;
 }
 
 .brand {
@@ -866,8 +873,15 @@ label {
   align-items: center;
   gap: 10px;
   padding: 14px 18px;
-  border-bottom: 1px solid var(--border);
-  background: rgba(15, 23, 42, 0.9);
+  border-bottom: 1px solid #334155;
+  background: #0f172a;
+  color: #f8fafc;
+}
+
+.artifact-header h3,
+.artifact-header .btn {
+  color: #f8fafc;
+  border-color: #475569;
 }
 
 .artifact-title-wrap {
@@ -882,6 +896,7 @@ label {
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
+  color: #f8fafc;
 }
 
 .tag-pill {
@@ -913,6 +928,22 @@ label {
   line-height: 1.75;
 }
 
+.artifact-feedback-wrap {
+  padding: 10px 18px 4px;
+  background: #0f172a;
+  border-top: 1px solid #334155;
+}
+
+.artifact-feedback-wrap textarea {
+  background: #1e293b;
+  color: #f8fafc;
+  border: 1px solid #475569;
+}
+
+.artifact-feedback-wrap textarea::placeholder {
+  color: #94a3b8;
+}
+
 .artifact-footer {
   display: flex;
   flex-wrap: wrap;
@@ -920,8 +951,14 @@ label {
   gap: 8px;
   padding: 12px 18px;
   padding-bottom: max(12px, env(safe-area-inset-bottom));
-  border-top: 1px solid var(--border);
-  background: rgba(15, 23, 42, 0.96);
+  border-top: 1px solid #334155;
+  background: #0f172a;
+}
+
+.artifact-footer .btn-outline {
+  color: #f8fafc;
+  border-color: #64748b;
+  background: #1e293b;
 }
 
 /* 마크다운 확장 (표, 인용구, 코드블록 가로 스크롤) */
@@ -1460,13 +1497,35 @@ label {
     justify-content: space-around;
   }
   .mobile-nav .nav-btn {
+    position: relative;
+    flex: 1 1 0;
     flex-direction: column;
     gap: 2px;
-    padding: 6px 10px;
+    padding: 5px 2px;
     font-size: 16px;
+    justify-content: center;
   }
   .mobile-nav .nav-btn small {
     font-size: 10px;
+    white-space: nowrap;
+  }
+  .mob-badge {
+    position: absolute;
+    top: 2px;
+    right: 8px;
+    background: var(--danger);
+    color: #fff;
+    font-style: normal;
+    font-size: 9px;
+    font-weight: 800;
+    padding: 1px 5px;
+    border-radius: 999px;
+  }
+  .app-header {
+    padding: 10px 12px;
+  }
+  .brand h1 {
+    font-size: 14px;
   }
   .chat-layout,
   .archive-grid {
@@ -1475,4 +1534,133 @@ label {
   .chat-main {
     height: 460px;
   }
+}
+
+/* ============================================================
+   [부서톡] 카카오톡 채팅 목록 & 출처 카드
+   ============================================================ */
+.dept-room-list {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.dept-room-item {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 12px;
+  border-radius: 12px;
+  background: var(--bg);
+  border: 1px solid var(--border);
+  cursor: pointer;
+  transition: 0.15s;
+}
+
+.dept-room-item:hover {
+  border-color: var(--primary);
+}
+
+.dept-room-icon {
+  flex: 0 0 auto;
+  width: 46px;
+  height: 46px;
+  border-radius: 16px;
+  background: var(--surface-2);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 22px;
+}
+
+.dept-room-mid {
+  flex: 1 1 auto;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.dept-room-title-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.dept-room-title-row strong {
+  font-size: 14px;
+}
+
+.dept-member-cnt {
+  font-size: 11px;
+  color: var(--muted);
+  font-weight: 700;
+}
+
+.dept-room-preview {
+  font-size: 12px;
+  color: var(--muted);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.dept-room-right {
+  flex: 0 0 auto;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  gap: 6px;
+}
+
+.dept-unread-pill {
+  background: var(--danger);
+  color: #fff;
+  font-size: 11px;
+  font-weight: 800;
+  padding: 2px 7px;
+  border-radius: 999px;
+}
+
+.k-type-badge {
+  display: inline-block;
+  font-size: 10px;
+  font-weight: 800;
+  padding: 2px 6px;
+  border-radius: 5px;
+  margin-bottom: 5px;
+  background: rgba(99, 102, 241, 0.18);
+  color: #6366f1;
+}
+
+.k-type-badge.REJECT {
+  background: rgba(239, 68, 68, 0.18);
+  color: #ef4444;
+}
+
+.k-type-badge.APPROVE {
+  background: rgba(16, 185, 129, 0.18);
+  color: #10b981;
+}
+
+.source-links-box {
+  margin-top: 8px;
+  padding-top: 8px;
+  border-top: 1px dashed var(--border);
+  display: flex;
+  flex-wrap: wrap;
+  gap: 5px;
+}
+
+.source-link-chip {
+  font-size: 11px;
+  color: #2563eb;
+  background: rgba(37, 99, 235, 0.1);
+  padding: 3px 8px;
+  border-radius: 6px;
+  text-decoration: none;
+  max-width: 240px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }

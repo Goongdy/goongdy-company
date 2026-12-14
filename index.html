@@ -4,7 +4,7 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
   <title>Goongdy Company | AI Virtual Office</title>
-  <link rel="stylesheet" href="./style.css?v=7" />
+  <link rel="stylesheet" href="./style.css?v=8" />
 </head>
 <body>
   <!-- 상단 헤더 -->
@@ -19,14 +19,15 @@
 
     <nav class="desktop-nav" id="desktopNav">
       <button class="nav-btn active" data-tab="office">🏢 사무실</button>
-      <button class="nav-btn ceo-only" data-tab="reports">📋 보고 & 결재 <span id="pendingBadge" class="badge hidden">0</span></button>
-      <button class="nav-btn ceo-only" data-tab="chat">💬 지시 & 논의</button>
-      <button class="nav-btn ceo-only" data-tab="archive">🗂️ 자산 & 브리핑</button>
+      <button class="nav-btn ceo-only" data-tab="deptchat">🗨️ 부서톡 <span id="deptUnreadBadge" class="badge hidden">0</span></button>
+      <button class="nav-btn ceo-only" data-tab="reports">📋 결재 <span id="pendingBadge" class="badge hidden">0</span></button>
+      <button class="nav-btn ceo-only" data-tab="chat">💬 지시</button>
+      <button class="nav-btn ceo-only" data-tab="archive">🗂️ 브리핑</button>
     </nav>
 
     <div class="header-actions">
-      <button id="themeToggleBtn" class="btn btn-sm btn-outline" title="화이트/다크 모드 전환">☀️ 화이트</button>
-      <button id="authBtn" class="btn btn-sm btn-outline">🔐 대표 로그인</button>
+      <button id="themeToggleBtn" class="btn btn-sm btn-outline" title="화이트/다크 모드 전환">🌙 다크</button>
+      <button id="authBtn" class="btn btn-sm btn-outline">🔐 로그인</button>
     </div>
   </header>
 
@@ -77,6 +78,40 @@
           <h3>🛡️ 경비실 출입·보안 기록</h3>
         </div>
         <div id="securityLogList" class="log-list"></div>
+      </div>
+    </section>
+
+    <!-- TAB 1-B: 🗨️ 부서톡 (카카오톡 채팅목록 -> 대화방 입장 구조) -->
+    <section id="tab-deptchat" class="tab-panel ceo-only">
+      <!-- 1단계: 부서별 채팅 목록 -->
+      <div id="deptChatListView" class="card dept-list-card">
+        <div class="card-header">
+          <h3>🗨️ 부서톡 (사내 단톡방)</h3>
+          <button id="runWorkerNowBtn" class="btn btn-sm btn-outline">⚡ 워커 1단계 실행</button>
+        </div>
+        <div id="deptRoomList" class="dept-room-list"></div>
+      </div>
+
+      <!-- 2단계: 선택된 부서 전체 화면 대화방 -->
+      <div id="deptChatRoomView" class="kakao-shell kakao-chat-shell hidden">
+        <div class="kakao-topbar">
+          <div class="kakao-room-title">
+            <button id="deptBackBtn" type="button" class="btn btn-sm btn-outline">← 뒤로</button>
+            <span id="deptRoomAvatar" class="kakao-room-avatar">📢</span>
+            <div>
+              <strong id="deptRoomTitle">마케팅팀 업무방</strong>
+              <small id="deptRoomMembers">강시우 팀장 · 윤하늘 팀원</small>
+            </div>
+          </div>
+          <span id="deptRoomStatusBadge" class="status-pill status-IDLE">대기 중</span>
+        </div>
+
+        <div id="deptRoomMessages" class="kakao-feed"></div>
+
+        <form id="deptCommentForm" class="kakao-input-bar">
+          <input id="deptCommentInput" type="text" placeholder="대표 한마디 남기기..." required />
+          <button type="submit" class="btn kakao-send-btn">전송</button>
+        </form>
       </div>
     </section>
 
@@ -189,10 +224,11 @@
     </section>
   </main>
 
-  <!-- 모바일 하단 네비게이션 -->
+  <!-- 모바일 하단 5개 네비게이션 -->
   <nav class="mobile-nav" id="mobileNav">
     <button class="nav-btn active" data-tab="office"><span>🏢</span><small>사무실</small></button>
-    <button class="nav-btn ceo-only" data-tab="reports"><span>📋</span><small>결재</small></button>
+    <button class="nav-btn ceo-only" data-tab="deptchat"><span>🗨️</span><small>부서톡</small><em id="mobileDeptBadge" class="mob-badge hidden">0</em></button>
+    <button class="nav-btn ceo-only" data-tab="reports"><span>📋</span><small>결재</small><em id="mobilePendingBadge" class="mob-badge hidden">0</em></button>
     <button class="nav-btn ceo-only" data-tab="chat"><span>💬</span><small>지시</small></button>
     <button class="nav-btn ceo-only" data-tab="archive"><span>🗂️</span><small>브리핑</small></button>
   </nav>
@@ -320,6 +356,11 @@
 
       <div id="artifactBody" class="artifact-body"></div>
 
+      <!-- 대표 피드백(반려 사유) 입력창 (결재 대기 건일 때만 표시) -->
+      <div id="artFeedbackWrap" class="artifact-feedback-wrap hidden">
+        <textarea id="artCeoFeedback" rows="2" placeholder="수정 지시사항이나 반려 사유를 입력하세요..."></textarea>
+      </div>
+
       <div id="artifactFooter" class="artifact-footer"></div>
     </div>
   </div>
@@ -361,6 +402,6 @@
   <!-- 토스트 알림 -->
   <div id="toast" class="toast hidden"></div>
 
-  <script type="module" src="./app.js?v=7"></script>
+  <script type="module" src="./app.js?v=8"></script>
 </body>
 </html>
