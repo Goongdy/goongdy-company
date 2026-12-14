@@ -794,6 +794,25 @@ function bindActions() {
     updateNightButtonLabel();
   });
 
+  // 사무실 상단 [⚡ 전 부서 자율업무 가동] 버튼
+  document.getElementById('autoDispatchAllBtn').addEventListener('click', async () => {
+    if (state.isDemo) return showToast('실시간 연결 후 전 부서 자율업무가 가동됩니다.');
+    showToast('⚡ 마케팅·비즈니스·인사총무 팀장이 1군 자산을 점검해 금일 과제를 자율 배정 중입니다...');
+    const { data, error } = await state.supabase.functions.invoke('ai-orchestrator', {
+      body: { action: 'auto_dispatch_all' },
+    });
+    if (error || data?.error) {
+      showToast(`⚠️ 자율업무 가동 실패: ${await extractFunctionError(data, error)}`);
+      return;
+    }
+    const created = data?.tasks || [];
+    created.forEach((t, idx) => {
+      setTimeout(() => triggerWorkerAsync({ task_id: t.id }), idx * 2000);
+    });
+    showToast(`✅ 전 부서 자율업무 ${created.length}건 착수 완료! [사무실]과 [부서톡]에서 실시간 확인하세요.`);
+    await fetchLiveData();
+  });
+
   // 09:00 아침 회의 실행 (팀원 3인 회의실 집합 + 1회 통합 호출)
   document.getElementById('runHuddleBtn').addEventListener('click', async () => {
     if (state.isDemo) {
@@ -892,7 +911,13 @@ function bindActions() {
       state.chatHistory[target].push({
         sender: 'ai',
         message: data.reply,
+        created_at: new Date().toISOString(),
       });
+      if (data.dispatched_task?.id) {
+        triggerWorkerAsync({ task_id: data.dispatched_task.id });
+        showToast(`⚡ 팀장이 [${data.dispatched_task.title}] 업무를 자율 배정하고 즉시 착수했습니다! ([부서톡] 확인)`);
+        fetchLiveData();
+      }
     }
     renderChatMessages();
   });
