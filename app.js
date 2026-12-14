@@ -603,7 +603,7 @@ function bindActions() {
     showToast('☀️ 아침 회의 Edge Function(1회 통합 호출)을 실행 중입니다...');
     const { data, error } = await state.supabase.functions.invoke('morning-huddle', { body: {} });
     if (error || data?.error) {
-      const detail = data?.error || error?.message || '알 수 없는 오류';
+      const detail = await extractFunctionError(data, error);
       showToast(`⚠️ 아침 회의 실패: ${detail}`);
     } else {
       showToast('✅ 아침 회의 완료! 회의록 및 부서별 보고서가 [보고 & 결재] 탭에 상신되었습니다.');
@@ -671,10 +671,10 @@ function bindActions() {
       body: { action: 'chat', target_staff_id: target, message: text },
     });
     if (error || data?.error) {
-      const detail = data?.error || error?.message || '응답 없음';
+      const detail = await extractFunctionError(data, error);
       state.chatHistory[target].push({
         sender: 'ai',
-        message: `⚠️ AI 응답 호출 실패\n[원인] ${detail}\n\n💡 체크: ① 대표 로그인 여부 ② Supabase Edge Functions에 'ai-orchestrator' 배포 여부 ③ Secrets의 GEMINI_API_KEY가 AIzaSy... 형식인지 확인해 주세요.`,
+        message: `⚠️ AI 응답 호출 실패\n[상세 원인] ${detail}`,
       });
     } else {
       state.chatHistory[target].push({
@@ -824,6 +824,20 @@ function showToast(msg) {
 function formatDateTime(iso) {
   if (!iso) return '';
   return new Date(iso).toLocaleString('ko-KR', { timeZone: 'Asia/Seoul', month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit' });
+}
+
+async function extractFunctionError(data, error) {
+  if (data?.error) return data.error;
+  if (error?.context && typeof error.context.text === 'function') {
+    try {
+      const status = error.context.status;
+      const bodyText = await error.context.text();
+      return `HTTP ${status} — ${bodyText}`;
+    } catch {
+      // ignore
+    }
+  }
+  return error?.message || '알 수 없는 오류';
 }
 
 function escapeHtml(str) {
