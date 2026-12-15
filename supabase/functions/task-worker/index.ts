@@ -1,13 +1,15 @@
 /**
- * Goongdy Company (궁디컴퍼니) 비동기 다단계 백그라운드 워커 Edge Function
+ * Goongdy Company (궁디컴퍼니) 비동기 다단계 백그라운드 워커 Edge Function v2
  * ------------------------------------------------------------
  * 배포 위치: Supabase Dashboard > Edge Functions > task-worker (Verify JWT: OFF)
- * 호출 주기: pg_cron 2분 간격 자동 실행 (1회 실행 시 1개 태스크의 1개 단계만 처리)
+ * 호출 경로:
+ *   1) 프론트엔드 즉시 비동기 기동 (지시 / 반려 / 대표 한마디 / ⚡ 독촉 버튼)
+ *   2) pg_cron 2분 주기 자동 실행
  *
- * 상태 전이 머신:
- *   1) RESEARCHING     -> 팀원(Gemini Flash + Google Search Grounding) 실제 웹 조사 & 1차 초안 -> LEADER_REVIEW
- *   2) REVISION_NEEDED -> 팀원(Gemini Flash + Google Search Grounding) 반려/대표 피드백 반영 수정 -> LEADER_REVIEW
- *   3) LEADER_REVIEW   -> 팀장 엄격 감사(Audit) -> 미달 시 REVISION_NEEDED / 통과 시 PENDING_CEO
+ * 작동 방식:
+ *   - 1단계(팀원 Google Search 웹조사 & 초안/수정본 작성) 완료 즉시
+ *     2단계(팀장 심층 검수 -> 반려 또는 대표 결재함 상신)까지 자연스럽게 연쇄 처리
+ *   - 각 단계 완료 시 department_logs에 실시간 기록 & staff_status 동기화
  */
 
 import { createClient } from 'https://esm.sh/@supabase/supabase-js@2';
@@ -24,6 +26,12 @@ const STAFF_INFO: Record<string, { name: string; role: string; dept: string }> =
   oh_jihoon:    { name: '오지훈', role: '팀원', dept: '비즈니스팀' },
   choi_jinhyuk: { name: '최진혁', role: '팀장', dept: '인사총무팀' },
   cho_eunbi:    { name: '조은비', role: '팀원', dept: '인사총무팀' },
+};
+
+const DEPT_LEADER_ID: Record<string, string> = {
+  마케팅팀: 'kang_siwoo',
+  비즈니스팀: 'han_doyoon',
+  인사총무팀: 'choi_jinhyuk',
 };
 
 const ANTI_HALLUCINATION = `[🚨 절대 엄수 규칙 — 환각 금지 · 실물 산출물 중심]
@@ -65,7 +73,6 @@ async function callGemini(prompt: string, opts: { useSearch?: boolean; jsonMode?
   const candidate = data?.candidates?.[0];
   const text = candidate?.content?.parts?.map((p: { text?: string }) => p.text || '').join('') || '';
 
-  // Google Search Grounding 실제 출처 URL 추출
   const chunks = candidate?.groundingMetadata?.groundingChunks || [];
   const sources: Array<{ title: string; url: string }> = [];
   const seen = new Set<string>();
@@ -102,13 +109,55 @@ Deno.serve(async (req) => {
       Deno.env.get('SUPABASE_SERVICE_ROLE_KEY')!
     );
 
-    // 처리 대상 태스크 1건만 조회 (가장 오래된 대기 작업 우선)
-    const { data: tasks } = await supabase
+    let reqBody: { task_id?: string; department?: string; ceo_comment?: string } = {};
+    try {
+      reqBody = await req.json();
+    } catch {
+      reqBody = {};
+    }
+
+    // 처리할 태스크 조회 (task_id 지정 우선 -> department 지정 -> 전체 대기 중 가장 오래된 건)
+    let query = supabase
       .from('tasks')
       .select('*')
       .in('status', ['RESEARCHING', 'REVISION_NEEDED', 'LEADER_REVIEW'])
       .order('updated_at', { ascending: true })
       .limit(1);
+
+    if (reqBody.task_id) {
+      query = supabase.from('tasks').select('*').eq('id', reqBody.task_id).limit(1);
+    } else if (reqBody.department) {
+      query = supabase
+        .from('tasks')
+        .select('*')
+        .eq('department', reqBody.department)
+        .in('status', ['RESEARCHING', 'REVISION_NEEDED', 'LEADER_REVIEW'])
+        .order('updated_at', { ascending: true })
+        .limit(1);
+    }
+
+    const { data: tasks } = await query;
+
+    // 진행 중인 태스크가 없는데 부서톡에 대표 한마디가 들어온 경우: 팀장이 바로 응답
+    if ((!tasks || tasks.length === 0) && reqBody.department && reqBody.ceo_comment) {
+      const leaderId = DEPT_LEADER_ID[reqBody.department] || 'kang_siwoo';
+      const leader = STAFF_INFO[leaderId];
+      const { text: reply } = await callGemini(
+        `${ANTI_HALLUCINATION}\n너는 Goongdy Company ${reqBody.department} ${leader.name}(팀장)이다. 부서톡에서 대표님이 "${reqBody.ceo_comment}"라고 말씀하셨다. 2~3줄로 정중하고 실무적으로 답하라.`
+      );
+      await supabase.from('department_logs').insert({
+        department: reqBody.department,
+        sender_id: leaderId,
+        sender_name: leader.name,
+        sender_role: '팀장',
+        message_type: 'CHAT',
+        content: reply,
+        is_read: false,
+      });
+      return new Response(JSON.stringify({ ok: true, step: 'CEO_COMMENT_REPLIED' }), {
+        headers: { ...CORS_HEADERS, 'Content-Type': 'application/json' },
+      });
+    }
 
     if (!tasks || tasks.length === 0) {
       return new Response(JSON.stringify({ ok: true, status: 'IDLE', message: '처리할 대기 업무가 없습니다.' }), {
@@ -116,12 +165,12 @@ Deno.serve(async (req) => {
       });
     }
 
-    const task = tasks[0];
+    let task = tasks[0];
     const dept = task.department;
     const member = STAFF_INFO[task.assigned_member] || { name: '팀원', role: '팀원', dept };
     const leader = STAFF_INFO[task.reviewer_leader] || { name: '팀장', role: '팀장', dept };
 
-    // 부서별 담당 자산 엄격 분리 조회 (월권 방지)
+    // 부서별 담당 자산 엄격 분리 조회
     let assetsText = '(인사총무팀: 전사 일정·API 한도·저작권·품질 통제 전담)';
     if (dept !== '인사총무팀') {
       const { data: deptAssets } = await supabase
@@ -139,7 +188,7 @@ Deno.serve(async (req) => {
       String(task.instruction || '').includes('티스토리');
 
     // =========================================================================
-    // STEP 1 / 1-B: 팀원 웹검색 자료조사 & 초안 작성 (또는 반려 수정본 작성)
+    // STEP 1: 팀원 Google Search 웹 자료조사 & 초안(또는 반려 수정본) 작성
     // =========================================================================
     if (task.status === 'RESEARCHING' || task.status === 'REVISION_NEEDED') {
       const isRevision = task.status === 'REVISION_NEEDED';
@@ -148,14 +197,14 @@ Deno.serve(async (req) => {
         .from('staff_status')
         .update({
           status: 'WORKING',
-          bubble_text: isRevision ? `${task.title.slice(0, 14)} 수정 중` : `${task.title.slice(0, 14)} 웹 조사 중`,
+          bubble_text: isRevision ? '반려 내용 수정 중...' : '웹 자료조사 중...',
           updated_at: new Date().toISOString(),
         })
         .eq('id', task.assigned_member);
 
       const feedbackBlock = isRevision
-        ? `\n[🚨 반려 및 수정 지시 사항 — 반드시 모두 반영할 것]\n- 팀장 반려 의견: ${task.leader_review || '없음'}\n- 대표님 반려/피드백: ${task.ceo_feedback || '없음'}\n- 직전 초안:\n${task.member_draft || ''}\n`
-        : '';
+        ? `\n[🚨 반려 및 수정 지시 사항 — 반드시 모두 반영할 것]\n- 팀장 반려 의견: ${task.leader_review || '없음'}\n- 대표님 반려/피드백: ${task.ceo_feedback || '없음'}\n- 대표님 추가 한마디: ${reqBody.ceo_comment || '없음'}\n- 직전 초안:\n${task.member_draft || ''}\n`
+        : (reqBody.ceo_comment ? `\n[대표님 추가 한마디]\n${reqBody.ceo_comment}\n` : '');
 
       const memberPrompt = `${ANTI_HALLUCINATION}
 
@@ -181,7 +230,7 @@ ${feedbackBlock}
       const htmlMatch = text.match(/```html\s*([\s\S]*?)```/i);
       const htmlPayload = htmlMatch ? htmlMatch[1].trim() : (needsHtml ? task.html_payload : null);
 
-      // 부서톡(department_logs)에 팀원 조사·초안 보고 기록
+      // 부서톡에 팀원 조사·초안 보고 기록
       await supabase.from('department_logs').insert({
         department: dept,
         task_id: task.id,
@@ -194,7 +243,7 @@ ${feedbackBlock}
         is_read: false,
       });
 
-      // 상태 전이: LEADER_REVIEW (다음 워커 주기에서 팀장이 심층 검수)
+      const nextRevCount = isRevision ? (task.revision_count || 0) + 1 : (task.revision_count || 0);
       await supabase
         .from('tasks')
         .update({
@@ -204,38 +253,44 @@ ${feedbackBlock}
           file_name: `${task.asset_category || 'goongdy'}_산출물.${htmlPayload ? 'html' : 'md'}`,
           sources,
           status: 'LEADER_REVIEW',
-          revision_count: isRevision ? (task.revision_count || 0) + 1 : (task.revision_count || 0),
+          revision_count: nextRevCount,
           updated_at: new Date().toISOString(),
         })
         .eq('id', task.id);
 
+      // 팀원 대기 전환 + 팀장 1차 초안 검수 중 표시
       await supabase
         .from('staff_status')
-        .update({
-          status: 'REVIEWING',
-          bubble_text: `${member.name} 초안 심층 검수 대기`,
-          updated_at: new Date().toISOString(),
-        })
+        .update({ status: 'IDLE', bubble_text: '업무 대기 중', updated_at: new Date().toISOString() })
+        .eq('id', task.assigned_member);
+
+      await supabase
+        .from('staff_status')
+        .update({ status: 'WORKING', bubble_text: '1차 초안 검수 중...', updated_at: new Date().toISOString() })
         .eq('id', task.reviewer_leader);
 
-      return new Response(
-        JSON.stringify({ ok: true, step: isRevision ? 'REVISION_DONE' : 'RESEARCH_DONE', task_id: task.id, next_status: 'LEADER_REVIEW', sources_count: sources.length }),
-        { headers: { ...CORS_HEADERS, 'Content-Type': 'application/json' } }
-      );
+      // 메모리 상 task 상태 갱신 → 바로 2단계(팀장 검수)까지 자연스럽게 연쇄 실행!
+      task = {
+        ...task,
+        member_draft: text,
+        html_payload: htmlPayload,
+        status: 'LEADER_REVIEW',
+        revision_count: nextRevCount,
+      };
     }
 
     // =========================================================================
-    // STEP 2: 팀장 심층 감사(Audit) -> 미달 시 반려(REVISION_NEEDED) / 통과 시 대표 상신(PENDING_CEO)
+    // STEP 2: 팀장 심층 감사(Audit) -> 미달 시 반려 / 통과 시 대표 결재함 상신
     // =========================================================================
     if (task.status === 'LEADER_REVIEW') {
       const revCount = task.revision_count || 0;
-      const canReject = revCount < 1; // 무한 루프 방지: 최대 1회 자체 반려 후 수정 시 통과 유도
+      const canReject = revCount < 1;
 
       const leaderPrompt = `${ANTI_HALLUCINATION}
 
 너는 Goongdy Company ${dept} ${leader.name}(팀장)이다.
 아래 팀원(${member.name})이 작성한 초안을 [소속 부서 사내 자산]과 '이윤 추구(Profit First)' 기준으로 냉철하게 감사(Audit)하라.
-- 현재 수정 횟수: ${revCount}회 ${canReject ? '(초안이 추상적이거나 실물 완성도/이윤 포인트가 부족하면 과감히 REJECT하여 구체적 보완 지시를 내려라.)' : '(이미 수정을 거쳤으므로 치명적 결함이 없다면 APPROVE하고 최종 보완 코멘트를 붙여 대표님께 상신하라.)'}
+- 현재 수정 횟수: ${revCount}회 ${canReject ? '(초안이 추상적이거나 실물 완성도/이윤 포인트가 부족하면 REJECT하여 구체적 보완 지시를 내리고, 실무 수준을 충족하면 APPROVE하라.)' : '(이미 수정을 거쳤으므로 치명적 결함이 없다면 APPROVE하고 최종 보완 코멘트를 붙여 대표님께 상신하라.)'}
 
 [${dept} 전담 사내 자산]
 ${assetsText}
@@ -258,7 +313,6 @@ ${task.member_draft || ''}
       const isReject = parsed.decision === 'REJECT' && canReject;
 
       if (isReject) {
-        // 부서톡에 팀장 반려 지시 기록
         await supabase.from('department_logs').insert({
           department: dept,
           task_id: task.id,
@@ -281,7 +335,7 @@ ${task.member_draft || ''}
 
         await supabase
           .from('staff_status')
-          .update({ status: 'WORKING', bubble_text: parsed.bubble_text || '초안 반려, 재수정 지시', updated_at: new Date().toISOString() })
+          .update({ status: 'IDLE', bubble_text: '업무 대기 중', updated_at: new Date().toISOString() })
           .eq('id', task.reviewer_leader);
 
         return new Response(
@@ -290,7 +344,7 @@ ${task.member_draft || ''}
         );
       }
 
-      // 팀장 최종 검수 통과 -> 대표 결재함 상신!
+      // 팀장 검수 통과 -> 대표 결재함 상신!
       await supabase.from('department_logs').insert({
         department: dept,
         task_id: task.id,
@@ -313,7 +367,7 @@ ${task.member_draft || ''}
 
       await supabase
         .from('staff_status')
-        .update({ status: 'REVIEWING', bubble_text: parsed.bubble_text || '결재함 상신 완료!', updated_at: new Date().toISOString() })
+        .update({ status: 'REVIEWING', bubble_text: '결재 대기 중!', updated_at: new Date().toISOString() })
         .eq('id', task.reviewer_leader);
 
       return new Response(

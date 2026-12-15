@@ -3,8 +3,8 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
-  <title>Goongdy Company | AI Virtual Office</title>
-  <link rel="stylesheet" href="./style.css?v=11" />
+  <title>Goongdy Company 2.0 | AI Virtual Office</title>
+  <link rel="stylesheet" href="./style.css?v=20" />
 </head>
 <body>
   <!-- 상단 헤더 -->
@@ -13,347 +13,187 @@
       <span class="brand-icon">🏢</span>
       <div>
         <h1>Goongdy Company</h1>
-        <p id="modeBadge" class="subtitle">연결 확인 중...</p>
+        <p id="syncStatus" class="subtitle">🔄 백엔드 동기화 중...</p>
       </div>
     </div>
 
     <nav class="desktop-nav" id="desktopNav">
       <button class="nav-btn active" data-tab="office">🏢 사무실</button>
-      <button class="nav-btn ceo-only" data-tab="deptchat">🗨️ 부서톡 <span id="deptUnreadBadge" class="badge hidden">0</span></button>
-      <button class="nav-btn ceo-only" data-tab="reports">📋 결재 <span id="pendingBadge" class="badge hidden">0</span></button>
-      <button class="nav-btn ceo-only" data-tab="chat">👔 회의실</button>
-      <button class="nav-btn ceo-only" data-tab="archive">🗂️ 브리핑</button>
+      <button class="nav-btn" data-tab="dept">💬 부서톡</button>
+      <button class="nav-btn" data-tab="approvals">📋 결재 <span id="pendingBadge" class="badge hidden">0</span></button>
+      <button class="nav-btn" data-tab="briefing">📚 브리핑</button>
     </nav>
 
     <div class="header-actions">
+      <button id="refreshNowBtn" class="btn btn-sm btn-outline" title="즉시 새로고침">🔄 동기화</button>
       <button id="themeToggleBtn" class="btn btn-sm btn-outline" title="화이트/다크 모드 전환">🌙 다크</button>
-      <button id="authBtn" class="btn btn-sm btn-outline">🔐 로그인</button>
     </div>
   </header>
 
-  <!-- 손님(Guest) 모드 안내 배너 -->
-  <div id="guestBanner" class="guest-banner hidden">
-    <span>🛡️ 경비원 이철수: <strong id="guestWelcomeText">손님 환영합니다!</strong> (관람 전용 모드 — 업무 지시 및 내부 보고서는 비공개입니다)</span>
-  </div>
-
-  <!-- 메인 컨테이너 -->
   <main class="main-container">
-    <!-- TAB 1: 🏢 도트 오피스 뷰 -->
+    <!-- =================================================================== -->
+    <!-- TAB 1: 🏢 사무실 (실시간 전광판 + 4부서 도트 오피스 + 8인 캐릭터 카드) -->
+    <!-- =================================================================== -->
     <section id="tab-office" class="tab-panel active">
-      <div class="office-toolbar">
-        <div class="toolbar-left">
-          <button id="toggleNightBtn" class="btn btn-sm">🌙 야간 당직 전환</button>
-          <button id="autoDispatchAllBtn" class="btn btn-sm btn-accent ceo-only">⚡ 전 부서 자율업무 가동</button>
-          <button id="runHuddleBtn" class="btn btn-sm btn-primary ceo-only">☀️ 09:00 아침 회의 실행</button>
-          <button id="guestModalBtn" class="btn btn-sm btn-outline ceo-only">🎟️ 손님 초대 링크</button>
+      <!-- 상단 실시간 안건 전광판 -->
+      <div class="ticker-card" id="officeTicker">
+        <div class="ticker-top">
+          <div class="ticker-title-row">
+            <span id="tickerStatusBadge" class="status-pill status-IDLE">대기</span>
+            <strong id="tickerTitle">현재 등록된 안건이 없습니다.</strong>
+          </div>
+          <button id="runPendingManualBtn" class="btn btn-sm btn-accent">⚡ 대기안건 실행</button>
         </div>
-        <div class="toolbar-right">
-          <span id="clockDisplay" class="clock-chip">--:--:-- KST</span>
-        </div>
+        <div id="tickerMeta" class="ticker-meta">소집 부서: - · 갱신: -</div>
+        <div id="tickerSummary" class="ticker-summary">부서톡 탭에서 팀장 회의실에 안건을 투척하면 실시간 진행상태가 여기에 표시됩니다.</div>
       </div>
 
-      <!-- CCTV 부서 확대 팝업 버튼 바 -->
+      <!-- CCTV 부서 확대 버튼 바 -->
       <div class="cctv-bar" id="cctvBar">
-        <button class="cctv-btn" data-room="marketing">📹 마케팅실</button>
-        <button class="cctv-btn" data-room="business">📹 비즈니스실</button>
-        <button class="cctv-btn" data-room="hr">📹 인사총무/당직</button>
-        <button class="cctv-btn" data-room="meeting">📹 회의실</button>
+        <button class="cctv-btn" data-room="book">📹 도서팀</button>
+        <button class="cctv-btn" data-room="music">📹 음악팀</button>
+        <button class="cctv-btn" data-room="app">📹 어플팀</button>
+        <button class="cctv-btn" data-room="ga">📹 총무팀</button>
+        <button class="cctv-btn" data-room="meeting">📹 팀장 회의실</button>
         <button class="cctv-btn" data-room="ceo">📹 대표실</button>
         <button class="cctv-btn" data-room="lounge">📹 휴게실</button>
-        <button class="cctv-btn" data-room="lobby">📹 경비초소</button>
       </div>
 
+      <!-- 도트 오피스 캔버스 (가로 스크롤 없이 한눈에 보기) -->
       <div class="canvas-wrapper">
-        <canvas id="officeCanvas" width="920" height="580"></canvas>
+        <canvas id="officeCanvas" width="920" height="560"></canvas>
       </div>
 
-      <!-- 실시간 직원 8인 상태 보드 (부서별 묶음) -->
+      <!-- 4개 부서 8인 캐릭터 카드 -->
       <div class="section-header">
-        <h2>👥 부서별 임직원 현황</h2>
+        <h2>👥 4개 부서 임직원 현황 (총 8명)</h2>
       </div>
       <div id="staffGrid" class="dept-groups"></div>
-
-      <!-- 보안 경비원 출입 기록 (대표 전용) -->
-      <div class="card ceo-only" style="margin-top: 16px;">
-        <div class="card-header">
-          <h3>🛡️ 경비실 출입·보안 기록</h3>
-        </div>
-        <div id="securityLogList" class="log-list"></div>
-      </div>
     </section>
 
-    <!-- TAB 1-B: 🗨️ 부서톡 (카카오톡 채팅목록 -> 대화방 입장 구조) -->
-    <section id="tab-deptchat" class="tab-panel ceo-only">
-      <!-- 1단계: 부서별 채팅 목록 -->
-      <div id="deptChatListView" class="card dept-list-card">
-        <div class="card-header">
-          <h3>🗨️ 부서톡 (사내 단톡방)</h3>
-          <button id="runWorkerNowBtn" class="btn btn-sm btn-outline">⚡ 워커 1단계 실행</button>
+    <!-- =================================================================== -->
+    <!-- TAB 2: 💬 부서톡 (팀장 회의실 안건 투척 + 토론 타임라인 + 4부서 감사) -->
+    <!-- =================================================================== -->
+    <section id="tab-dept" class="tab-panel">
+      <!-- 상단 👔 팀장 전용 회의실 안건 투척 폼 -->
+      <div class="card agenda-form-card">
+        <div class="card-header" style="margin-bottom:8px;">
+          <h3>👔 팀장 전용 회의실 — 안건 투척 및 회의 개시</h3>
+          <span id="pipelineRunningTag" class="status-pill status-WORKING hidden">🔥 파이프라인 가동 중 (5초 자동 갱신)</span>
         </div>
-        <div id="deptRoomList" class="dept-room-list"></div>
-      </div>
-
-      <!-- 2단계: 선택된 부서 전체 화면 대화방 -->
-      <div id="deptChatRoomView" class="kakao-shell kakao-chat-shell hidden">
-        <div class="kakao-topbar">
-          <div class="kakao-room-title">
-            <button id="deptBackBtn" type="button" class="btn btn-sm btn-outline">← 뒤로</button>
-            <span id="deptRoomAvatar" class="kakao-room-avatar">📢</span>
+        <form id="agendaForm" class="agenda-form">
+          <div class="agenda-selects">
             <div>
-              <strong id="deptRoomTitle">마케팅팀 업무방</strong>
-              <small id="deptRoomMembers">강시우 팀장 · 윤하늘 팀원</small>
+              <label for="agendaCategory">프로젝트 구분</label>
+              <select id="agendaCategory">
+                <option value="전체/복합">전체/복합</option>
+                <option value="도서(불을 끄기 위해 불을 켠다)">도서(불을 끄기 위해 불을 켠다)</option>
+                <option value="도서(귀신은 과학이다)">도서(귀신은 과학이다)</option>
+                <option value="음악(25Hz)">음악(25Hz)</option>
+                <option value="어플(음악왕)">어플(음악왕)</option>
+                <option value="어플(궁디스튜디오/ASMR랩스)">어플(궁디스튜디오/ASMR랩스)</option>
+                <option value="기타/신규">기타/신규</option>
+              </select>
+            </div>
+            <div>
+              <label for="agendaTeamSelect">소집 부서</label>
+              <select id="agendaTeamSelect">
+                <option value="자동판별(AI배정)">자동판별(AI배정)</option>
+                <option value="도서팀+총무팀">도서팀+총무팀</option>
+                <option value="음악팀+총무팀">음악팀+총무팀</option>
+                <option value="어플팀+총무팀">어플팀+총무팀</option>
+                <option value="전부서(도서+음악+어플+총무)">전부서(도서+음악+어플+총무)</option>
+              </select>
             </div>
           </div>
-          <div style="display:flex;align-items:center;gap:6px;">
-            <span id="deptRoomStatusBadge" class="status-pill status-IDLE">대기 중</span>
-            <button id="deptNudgeBtn" type="button" class="btn btn-sm btn-accent">⚡ 독촉</button>
+          <textarea id="agendaText" rows="2" placeholder="팀장 회의실에 던질 안건이나 프로젝트 지시를 입력하세요..." required></textarea>
+          <div class="agenda-submit-row">
+            <button type="submit" id="agendaSubmitBtn" class="btn btn-primary" style="width:100%;">🚀 안건 투척 및 회의 개시</button>
           </div>
-        </div>
-
-        <div id="deptRoomMessages" class="kakao-feed"></div>
-
-        <form id="deptCommentForm" class="kakao-input-bar">
-          <input id="deptCommentInput" type="text" placeholder="대표 한마디 남기기..." required />
-          <button type="submit" class="btn kakao-send-btn">전송</button>
         </form>
       </div>
+
+      <!-- 서브 탭: 팀장 회의실(debates) vs 4부서 상세 감사(audits) -->
+      <div class="subtab-bar" id="deptSubTabs">
+        <button class="subtab-btn active" data-subtab="debates">👔 팀장 회의실</button>
+        <button class="subtab-btn" data-subtab="도서팀">📚 도서팀</button>
+        <button class="subtab-btn" data-subtab="음악팀">🎸 음악팀</button>
+        <button class="subtab-btn" data-subtab="어플팀">📱 어플팀</button>
+        <button class="subtab-btn" data-subtab="총무팀">🛡️ 총무팀</button>
+      </div>
+
+      <!-- 회의실 타임라인 (debates) -->
+      <div id="deptDebatesView" class="kakao-shell">
+        <div class="kakao-topbar">
+          <div class="kakao-room-title">
+            <span class="kakao-room-avatar">👔</span>
+            <div>
+              <strong>팀장 회의실 토론 타임라인</strong>
+              <small>한도윤(도서) · 강시우(음악) · 서진우(어플) · 최진혁(총무)</small>
+            </div>
+          </div>
+        </div>
+        <div id="debatesFeed" class="kakao-feed"></div>
+      </div>
+
+      <!-- 부서별 실무/교차검증 4단계 아코디언 뷰 (audits) -->
+      <div id="deptAuditsView" class="audit-list hidden"></div>
     </section>
 
-    <!-- TAB 2: 📋 보고 & 결재 (카톡 업무 보고방 스타일) -->
-    <section id="tab-reports" class="tab-panel ceo-only">
+    <!-- =================================================================== -->
+    <!-- TAB 3: 📋 결재 (approvals 카드 + 대표 필수 코멘트 + 승인/반려/보류) -->
+    <!-- =================================================================== -->
+    <section id="tab-approvals" class="tab-panel">
       <div class="kakao-shell">
         <div class="kakao-topbar">
           <div class="kakao-room-title">
             <span class="kakao-room-avatar">📋</span>
             <div>
-              <strong>Goongdy 결재 보고방</strong>
-              <small>팀장 1차 검수 통과 안건</small>
+              <strong>대표 최종 결재함</strong>
+              <small>총무팀 & GPT 교차검증 완료 안건</small>
             </div>
           </div>
-          <div class="filter-group" id="reportFilters">
-            <button class="chip active" data-filter="PENDING_CEO">결재대기</button>
-            <button class="chip" data-filter="IN_PROGRESS">진행중</button>
-            <button class="chip" data-filter="APPROVED">승인완료</button>
-            <button class="chip" data-filter="REJECTED">반려</button>
+          <div class="filter-group" id="approvalFilters">
+            <button class="chip active" data-filter="결재대기">결재대기</button>
+            <button class="chip" data-filter="전체">전체</button>
+            <button class="chip" data-filter="승인">승인</button>
+            <button class="chip" data-filter="반려">반려</button>
+            <button class="chip" data-filter="보류">보류</button>
           </div>
         </div>
-        <div id="reportList" class="kakao-feed"></div>
+        <div id="approvalList" class="kakao-feed"></div>
       </div>
     </section>
 
-    <!-- TAB 4: 👔 팀장 전용 회의실 (대표 + 강시우·한도윤·최진혁 4인 전용) -->
-    <section id="tab-chat" class="tab-panel ceo-only">
-      <div class="kakao-shell kakao-chat-shell exec-meeting-shell">
-        <div class="kakao-topbar">
-          <div class="kakao-room-title">
-            <span class="kakao-room-avatar">👔</span>
-            <div>
-              <strong>팀장 전용 회의실 <span class="dept-member-cnt">4</span></strong>
-              <small>대표 · 강시우(마케팅) · 한도윤(비즈니스) · 최진혁(인사총무)</small>
-            </div>
-          </div>
-          <button id="convertTaskBtn" class="btn btn-sm btn-outline">📌 수동 지시</button>
-        </div>
-
-        <div id="execMeetingMessages" class="kakao-feed"></div>
-
-        <form id="execMeetingForm" class="kakao-input-bar">
-          <input id="execMeetingInput" type="text" placeholder="팀장들에게 프로젝트 화두나 지시를 던져주세요..." required />
-          <button type="submit" class="btn kakao-send-btn">전송</button>
-        </form>
-      </div>
-    </section>
-
-    <!-- TAB 4: 🗂️ 자산 & 브리핑 아카이브 (대표 전용) -->
-    <section id="tab-archive" class="tab-panel ceo-only">
-      <div class="archive-grid">
-        <!-- 야간 브리핑 아카이브 -->
-        <div class="card">
-          <div class="card-header">
-            <h3>🌙 야간 브리핑</h3>
-            <button id="refreshBriefingsBtn" class="btn btn-sm btn-outline">🔄 새로고침</button>
-          </div>
-          <div class="briefing-selector">
-            <select id="briefingDateSelect"></select>
-          </div>
-          <pre id="briefingContentView" class="markdown-viewer">불러오는 중...</pre>
-        </div>
-
-        <!-- 사내 자산 현황 -->
-        <div class="card">
-          <div class="card-header">
-            <h3>🗂️ 사내 자산</h3>
-            <button id="proposeBtn" class="btn btn-sm btn-accent">💡 능동 제안 받기</button>
-          </div>
-          <div id="assetMasterbookList" class="asset-masterbook-list"></div>
-
-          <div class="card-header" style="margin-top: 18px;">
-            <h3>☀️ 최근 아침 회의록</h3>
-          </div>
-          <div id="huddleLogView" class="log-list">
-            <p class="hint">아직 기록된 아침 회의록이 없습니다.</p>
-          </div>
-
-          <div class="card-header" style="margin-top: 18px;">
-            <h3>📚 차기작 원고</h3>
-          </div>
-          <div id="manuscriptList" class="manuscript-list">
-            <p class="hint">승인된 차기작 챕터 원고가 여기에 누적됩니다.</p>
+    <!-- =================================================================== -->
+    <!-- TAB 4: 📚 브리핑 (rulebook 6대 카테고리 필터 뷰어) -->
+    <!-- =================================================================== -->
+    <section id="tab-briefing" class="tab-panel">
+      <div class="card">
+        <div class="card-header" style="flex-wrap:wrap;">
+          <h3>📚 사내 브리핑 & 룰북 아카이브</h3>
+          <div class="filter-group" id="rulebookFilters">
+            <button class="chip active" data-filter="전체">전체</button>
+            <button class="chip" data-filter="1군자산">1군자산</button>
+            <button class="chip" data-filter="2군자산">2군자산</button>
+            <button class="chip" data-filter="피클AI브리핑">피클AI브리핑</button>
+            <button class="chip" data-filter="확정산출물">확정산출물</button>
+            <button class="chip" data-filter="사내룰북(CEO피드백)">사내룰북(CEO피드백)</button>
+            <button class="chip" data-filter="보류안건">보류안건</button>
           </div>
         </div>
+        <div id="rulebookList" class="rulebook-list"></div>
       </div>
     </section>
   </main>
 
-  <!-- 모바일 하단 5개 네비게이션 -->
+  <!-- 모바일 하단 4개 네비게이션 -->
   <nav class="mobile-nav" id="mobileNav">
     <button class="nav-btn active" data-tab="office"><span>🏢</span><small>사무실</small></button>
-    <button class="nav-btn ceo-only" data-tab="deptchat"><span>🗨️</span><small>부서톡</small><em id="mobileDeptBadge" class="mob-badge hidden">0</em></button>
-    <button class="nav-btn ceo-only" data-tab="reports"><span>📋</span><small>결재</small><em id="mobilePendingBadge" class="mob-badge hidden">0</em></button>
-    <button class="nav-btn ceo-only" data-tab="chat"><span>👔</span><small>회의실</small></button>
-    <button class="nav-btn ceo-only" data-tab="archive"><span>🗂️</span><small>브리핑</small></button>
+    <button class="nav-btn" data-tab="dept"><span>💬</span><small>부서톡</small></button>
+    <button class="nav-btn" data-tab="approvals"><span>📋</span><small>결재</small><em id="mobilePendingBadge" class="mob-badge hidden">0</em></button>
+    <button class="nav-btn" data-tab="briefing"><span>📚</span><small>브리핑</small></button>
   </nav>
-
-  <!-- 대표 로그인 모달 -->
-  <div id="loginModal" class="modal hidden">
-    <div class="modal-box">
-      <h3>🔐 대표 (CEO) 로그인</h3>
-      <p class="hint">Supabase Auth에 등록된 대표님 계정으로 로그인하면 결재 및 지시 권한이 열립니다.</p>
-      <form id="loginForm">
-        <input id="loginEmail" type="email" placeholder="대표 이메일" required />
-        <input id="loginPassword" type="password" placeholder="비밀번호" required />
-        <div class="modal-actions">
-          <button type="button" class="btn btn-outline close-modal">취소</button>
-          <button type="submit" class="btn btn-primary">출근하기</button>
-        </div>
-      </form>
-    </div>
-  </div>
-
-  <!-- 업무 지시 생성 모달 -->
-  <div id="taskModal" class="modal hidden">
-    <div class="modal-box">
-      <h3>📌 신규 업무 지시 하달</h3>
-      <form id="taskForm">
-        <label>업무 제목</label>
-        <input id="taskTitle" type="text" placeholder="예: 25Hz 신곡 티저 릴스 대본 작성" required />
-        <label>관련 자산</label>
-        <select id="taskAsset">
-          <option value="25Hz">25Hz (청춘밴드)</option>
-          <option value="귀신은과학이다">귀신은 과학이다</option>
-          <option value="차기작">차기작 책</option>
-          <option value="음악왕">음악왕 (구글 콘솔)</option>
-          <option value="궁디스튜디오">궁디스튜디오 / 프롬프트 / AI마스터링</option>
-          <option value="월급관리">월급관리 프로그램</option>
-          <option value="전사운영">전사운영 / 저작권 / API</option>
-        </select>
-        <label>담당 부서</label>
-        <select id="taskDept">
-          <option value="마케팅팀">마케팅팀 (윤하늘 → 강시우 검수)</option>
-          <option value="비즈니스팀">비즈니스팀 (오지훈 → 한도윤 검수)</option>
-          <option value="인사총무팀">인사총무팀 (조은비 → 최진혁 검수)</option>
-        </select>
-        <label>상세 지시 사항</label>
-        <textarea id="taskInstruction" rows="4" placeholder="팀원이 수행할 구체적인 목표와 수익화 포인트를 입력하세요..." required></textarea>
-        <div class="modal-actions">
-          <button type="button" class="btn btn-outline close-modal">취소</button>
-          <button type="submit" class="btn btn-primary">지시 하달 (AI 자동 실행)</button>
-        </div>
-      </form>
-    </div>
-  </div>
-
-  <!-- 손님 초대 링크 생성 모달 -->
-  <div id="guestModal" class="modal hidden">
-    <div class="modal-box">
-      <h3>🎟️ 손님(Guest) 초대 패스 발급</h3>
-      <p class="hint">등록된 손님은 경비원 이철수의 안내를 받아 사무실과 말풍선만 구경할 수 있습니다.</p>
-      <form id="guestForm">
-        <input id="guestNameInput" type="text" placeholder="손님 성함 / 닉네임 (예: 김철수 친구)" required />
-        <div class="modal-actions">
-          <button type="button" class="btn btn-outline close-modal">닫기</button>
-          <button type="submit" class="btn btn-primary">초대 링크 발급</button>
-        </div>
-      </form>
-      <div id="guestPassList" class="guest-pass-list"></div>
-    </div>
-  </div>
-
-  <!-- 사내 자산 상세·편집 모달 -->
-  <div id="assetModal" class="modal hidden">
-    <div class="modal-box modal-lg">
-      <div class="modal-header-row">
-        <h3 id="assetModalTitle">🗂️ 자산 상세</h3>
-        <button type="button" class="btn btn-sm btn-outline close-modal">✕</button>
-      </div>
-      <form id="assetForm">
-        <input id="assetEditId" type="hidden" />
-        <label>상태</label>
-        <select id="assetEditStatus">
-          <option value="판매중">판매중</option>
-          <option value="집필중">집필중</option>
-          <option value="제작중·미발매">제작중·미발매</option>
-          <option value="출시준비">출시준비</option>
-          <option value="운영·개선">운영·개선</option>
-          <option value="운영중">운영중</option>
-        </select>
-
-        <label>핵심 정보</label>
-        <textarea id="assetEditFacts" rows="5" required></textarea>
-
-        <label>추가 확인 메모 (선택)</label>
-        <textarea id="assetEditMissing" rows="2" placeholder="추후 보완할 메모가 있으면 입력하세요"></textarea>
-
-        <div class="url-editor-header">
-          <label style="margin:0;">🔗 관련 링크</label>
-          <button type="button" id="addAssetUrlBtn" class="btn btn-sm btn-outline">+ 링크 추가</button>
-        </div>
-        <div id="assetUrlRows" class="url-rows"></div>
-
-        <div class="modal-actions">
-          <button type="button" class="btn btn-outline close-modal">취소</button>
-          <button type="submit" class="btn btn-primary">💾 저장</button>
-        </div>
-      </form>
-    </div>
-  </div>
-
-  <!-- 산출물 전용 상세 뷰어 모달 (Artifact Viewer) -->
-  <div id="artifactModal" class="modal artifact-modal hidden">
-    <div class="artifact-modal-box">
-      <div class="artifact-header">
-        <div class="artifact-title-wrap">
-          <span id="artifactTypeBadge" class="tag-pill">TEXT</span>
-          <h3 id="artifactTitle">산출물 상세 뷰어</h3>
-        </div>
-        <button type="button" class="btn btn-sm btn-outline close-modal">✕ 닫기</button>
-      </div>
-
-      <div id="artifactSubTabs" class="artifact-subtabs hidden">
-        <button type="button" class="chip active" data-view="preview">👁️ 미리보기 (Preview)</button>
-        <button type="button" class="chip" data-view="html">💻 HTML 코드</button>
-        <button type="button" class="chip" data-view="text">📝 텍스트 원문</button>
-      </div>
-
-      <div id="artifactBody" class="artifact-body"></div>
-
-      <!-- 대표 피드백(반려 사유) 입력창 (결재 대기 건일 때만 표시) -->
-      <div id="artFeedbackWrap" class="artifact-feedback-wrap hidden">
-        <textarea id="artCeoFeedback" rows="2" placeholder="수정 지시사항이나 반려 사유를 입력하세요..."></textarea>
-      </div>
-
-      <div id="artifactFooter" class="artifact-footer"></div>
-    </div>
-  </div>
-
-  <!-- 이미지 원본 확대 라이트박스 -->
-  <div id="imageLightbox" class="modal lightbox-modal hidden">
-    <div class="lightbox-inner">
-      <button type="button" class="btn btn-sm btn-outline close-modal lightbox-close">✕ 닫기</button>
-      <img id="lightboxImg" src="" alt="원본 이미지 미리보기" />
-      <p id="lightboxCaption" class="hint" style="margin-top:8px;text-align:center;"></p>
-    </div>
-  </div>
 
   <!-- CCTV 부서 확대 전용 팝업 모달 -->
   <div id="cctvModal" class="modal cctv-modal hidden">
@@ -363,26 +203,46 @@
           <span class="rec-dot"></span>
           <strong id="cctvModalTitle">CCTV LIVE</strong>
         </div>
-        <button type="button" class="btn btn-sm btn-outline close-modal" id="closeCctvBtn">✕ 닫기</button>
+        <button type="button" class="btn btn-sm btn-outline close-modal" style="color:#f8fafc;border-color:#475569;">✕ 닫기</button>
       </div>
       <div class="cctv-modal-canvas-wrap">
         <canvas id="cctvCanvas" width="760" height="460"></canvas>
       </div>
       <div class="cctv-modal-switcher" id="cctvModalSwitcher">
-        <button type="button" class="cctv-btn" data-room="marketing">📹 마케팅실</button>
-        <button type="button" class="cctv-btn" data-room="business">📹 비즈니스실</button>
-        <button type="button" class="cctv-btn" data-room="hr">📹 인사총무</button>
+        <button type="button" class="cctv-btn" data-room="book">📹 도서팀</button>
+        <button type="button" class="cctv-btn" data-room="music">📹 음악팀</button>
+        <button type="button" class="cctv-btn" data-room="app">📹 어플팀</button>
+        <button type="button" class="cctv-btn" data-room="ga">📹 총무팀</button>
         <button type="button" class="cctv-btn" data-room="meeting">📹 회의실</button>
         <button type="button" class="cctv-btn" data-room="ceo">📹 대표실</button>
         <button type="button" class="cctv-btn" data-room="lounge">📹 휴게실</button>
-        <button type="button" class="cctv-btn" data-room="lobby">📹 경비초소</button>
       </div>
+    </div>
+  </div>
+
+  <!-- 산출물 크게 보기 / 복사 / 다운로드 모달 -->
+  <div id="artifactModal" class="modal artifact-modal hidden">
+    <div class="artifact-modal-box">
+      <div class="artifact-header">
+        <div class="artifact-title-wrap">
+          <span id="artifactTypeBadge" class="tag-pill">문서</span>
+          <h3 id="artifactTitle">상세 보기</h3>
+        </div>
+        <button type="button" class="btn btn-sm btn-outline close-modal">✕ 닫기</button>
+      </div>
+      <div id="artifactSubTabs" class="artifact-subtabs hidden">
+        <button type="button" class="chip active" data-view="preview">👁️ 미리보기</button>
+        <button type="button" class="chip" data-view="html">💻 HTML 코드</button>
+        <button type="button" class="chip" data-view="text">📝 원문 텍스트</button>
+      </div>
+      <div id="artifactBody" class="artifact-body"></div>
+      <div id="artifactFooter" class="artifact-footer"></div>
     </div>
   </div>
 
   <!-- 토스트 알림 -->
   <div id="toast" class="toast hidden"></div>
 
-  <script type="module" src="./app.js?v=11"></script>
+  <script type="module" src="./app.js?v=20"></script>
 </body>
 </html>

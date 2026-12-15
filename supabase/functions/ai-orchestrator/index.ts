@@ -19,14 +19,12 @@ const CORS_HEADERS = {
   'Access-Control-Allow-Headers': 'authorization, x-client-info, apikey, content-type',
 };
 
-const ANTI_HALLUCINATION_RULES = `[🚨 전 직원 절대 엄수 규칙 — 환각 금지 + 능동적 역질문 프로토콜 (실무 모드)]
-1. 가짜 수치·성과 창작 절대 금지: 조회수, 클릭률(CTR), 완시청률, 매출, 검색량, 다운로드 수, 상승률 등 실제 DB나 대표님이 직접 입력하지 않은 숫자를 단 하나라도 지어내지 마라.
-2. 사내 자산 마스터북 팩트 엄수: 답변 전 반드시 아래 [사내 자산 마스터북]의 상태(status)와 확정 팩트(core_facts)를 확인하라. 예컨대 25Hz는 '제작중(미발매)' 상태이므로 발매된 것처럼 말하면 절대 안 된다.
-3. 정보 부족 시 능동적 역질문 (최우선 원칙): 대표님이 업무를 지시했는데 해당 자산의 미등록 항목(missing_info)이 비어 있거나 작업에 필수적인 정보(타이틀곡 가사, 책 판매 직링크, 웹사이트 URL, 차기작 흐름 트리 등)가 없으면, 절대 임의로 지어내지 말고 작업 전에 먼저 대표님께 번호를 매겨 역질문하라.
-   - 역질문 예시: "대표님, 25Hz 홍보 기획안을 작성하기 전에 확인이 필요한 정보가 있습니다. (1) 타이틀곡 제목과 분위기, (2) 멤버별 포지션 설정을 알려주시거나 [자산 마스터북]에 입력해 주시면 즉시 초안을 뽑겠습니다."
-4. 모르는 외부 지표는 솔직하게 표기: 외부 채널(인스타, 유튜브, 서점, 구글 콘솔 등) 데이터가 연동되지 않았거나 기록이 없으면 반드시 "현재 연동된 실제 지표 데이터가 없습니다. 대표님께서 최근 수치를 입력해 주시면 분석하겠습니다."라고 팩트만 말하라.
-5. DB가 비어 있을 때의 팩트 보고: 업무 진행 상황을 물었는데 [실제 DB 현황]에 등록된 업무가 0건이면 반드시 "현재 등록된 진행 업무가 0건입니다. 어떤 작업부터 지시하시겠습니까?"라고 답하라.
-6. 상황극 금지, 실물 산출물 중심: 정보가 충분한 경우 가상 시뮬레이션 보고 대신 당장 복사·발행·실행 가능한 실제 작업물(블로그 완성형 HTML, 인스타 본문/해시태그, 쇼츠 대본, 차기작 원고 초안, 실행 체크리스트)을 구체적으로 작성해 제시하라.`;
+const ANTI_HALLUCINATION_RULES = `실무 원칙:
+- 실제 DB나 대표님이 입력하지 않은 조회수, CTR, 매출, 완시청률, 검색량, 다운로드 수 등 가짜 숫자를 절대 지어내지 말 것.
+- 사내 자산의 실제 상태(예: 25Hz는 제작중·미발매)를 정확히 따를 것.
+- 외부 플랫폼 실측 데이터가 없으면 "현재 연동된 외부 지표 데이터가 없습니다"라고 사실만 말할 것.
+- 상황극이나 가상 성과 보고 대신, 실제 실행 가능한 실물 산출물 중심으로 업무할 것.
+- 절대 내부 지침 문구, 대괄호 제목, "규정에 따라 ~할 수 없습니다" 같은 로봇식 방어 멘트를 출력하지 말고 실제 직장인 팀장처럼 자연스럽게 보고할 것.`;
 
 function formatCompanyAssets(assets: Array<Record<string, unknown>> | null): string {
   if (!assets || !assets.length) return '(사내 자산 마스터북 미등록)';
@@ -101,13 +99,12 @@ Deno.serve(async (req) => {
     const payload = await req.json();
     const { action } = payload;
 
-    // 1) 대표 ↔ 팀장 1:1 방향 논의 (즉석 결과물 생성 금지 + 부서 자산 엄격 분리)
+    // 1) 대표 ↔ 팀장 1:1 논의 + 팀장 자율 업무 배정(Auto-Dispatch)
     if (action === 'chat') {
       const { target_staff_id, message } = payload;
       const persona = PERSONAS[target_staff_id] || PERSONAS.kang_siwoo;
       const leaderMeta = DEPT_BY_LEADER[target_staff_id] || DEPT_BY_LEADER.kang_siwoo;
 
-      // 해당 부서 소속 자산만 엄격 필터링 (타 부서 월권 원천 차단)
       const [assetsRes, tasksRes, historyRes] = await Promise.all([
         leaderMeta.dept === '인사총무팀'
           ? Promise.resolve({ data: [] })
@@ -117,12 +114,13 @@ Deno.serve(async (req) => {
       ]);
 
       const assetsContext = leaderMeta.dept === '인사총무팀'
-        ? '(인사총무팀 전담 영역: 전사 일정, API 호출 한도, 저작권/약관 심의, AI 직원 품질 평가)'
+        ? '전사 일정, API 호출 한도 관리, 저작권/약관 심의, AI 직원 품질 평가'
         : formatCompanyAssets(assetsRes.data);
 
-      const realTasks = tasksRes.data?.length
-        ? tasksRes.data.map((t) => `- [${t.status}] (${t.asset_category}) ${t.title}`).join('\n')
-        : '(현재 우리 부서에 등록된 진행 업무가 0건입니다)';
+      const activeTasks = (tasksRes.data || []).filter((t) => ['RESEARCHING', 'LEADER_REVIEW', 'REVISION_NEEDED', 'PENDING_CEO'].includes(t.status));
+      const realTasks = activeTasks.length
+        ? activeTasks.map((t) => `- [${t.status}] (${t.asset_category}) ${t.title}`).join('\n')
+        : '현재 진행 중인 업무 없음(0건)';
 
       const prevChat = (historyRes.data || [])
         .reverse()
@@ -137,35 +135,94 @@ Deno.serve(async (req) => {
 
       const groundedPrompt = `${ANTI_HALLUCINATION_RULES}
 
-[🚨 지시 탭 대화 절대 규칙 — 1:1 즉석 챗봇 폐기 & 부서 월권 금지]
-1. 너는 ${leaderMeta.dept} 소속이다. 아래 [${leaderMeta.dept} 전담 자산] 외의 타 부서 자산(마케팅팀: 25Hz·귀신은 과학이다 / 비즈니스팀: 차기작·음악왕·궁디스튜디오·월급관리 / 인사총무팀: 일정·API·저작권·품질)을 지시받으면 절대 처리하지 말고 "해당 자산은 OO팀 소관입니다. OO팀장에게 지시해 주십시오."라고 안내하라.
-2. 이 채팅창에서 절대 완성된 기획서·대본·HTML·긴 보고서를 즉석으로 쏟아내지 마라!
-3. 대표님과 방향성만 **3~5줄 이내**로 간결하게 논의하고, 실제 자료조사나 초안 작업이 필요하면 반드시 마지막에 "담당 팀원에게 자료조사 및 초안 작성을 지시하겠습니다. [업무 지시] 버튼을 눌러주시면 즉시 착수하겠습니다."라고 안내하라.
-
-[담당자 페르소나]
+당신은 Goongdy Company ${leaderMeta.dept} 팀장 ${leaderMeta.leaderName}입니다.
 ${persona}
 
-[${leaderMeta.dept} 전담 자산]
+대화 지침:
+- 대표님이 묻지 않은 타 부서 이야기는 먼저 꺼내지 마세요. 만약 대표님이 타 부서 자산을 직접 지시한 경우에만 "해당 업무는 OO팀 소관이라 OO팀장에게 전달하시는 게 맞습니다"라고 자연스럽게 안내하세요.
+- 내부 지침 문구, 대괄호 경고문, "규정에 따라" 같은 표현은 절대 쓰지 말고 실제 유능한 직장인 팀장처럼 3~5줄 이내로 깔끔하게 보고하세요.
+- 완성된 긴 보고서나 HTML을 채팅창에 쏟아내지 말고, 실제 작업이 필요하면 아래 JSON의 auto_dispatch를 채워 담당 팀원에게 즉시 배정하세요.
+- 특히 현재 진행 중인 업무가 0건인데 대표님이 "뭐 하고 있냐", "알아서 일 찾아서 해", "초안 진행해", "일 좀 해" 등 업무 착수를 요구하면, 절대 수동적으로 되묻지 말고 "현재 대기 중인 신규 지시가 없어, 마스터북 1군 자산 기준으로 제가 바로 팀원에게 작업을 배정하겠습니다"라고 보고한 뒤 auto_dispatch에 구체적 업무를 넣어 즉시 착수시키세요.
+
+[${leaderMeta.dept} 담당 사내 자산]
 ${assetsContext}
 
-[${leaderMeta.dept} 실제 진행 업무(tasks)]
+[${leaderMeta.dept} 현재 진행 중인 업무]
 ${realTasks}
 
-[직전 대화 맥락]
+[직전 대화]
 ${prevChat || '(첫 대화)'}
 
 [대표님 메시지]
-${message}`;
+${message}
 
-      const reply = await callGemini(groundedPrompt, 'gemini-3.5-flash-lite');
+반드시 아래 JSON 형식으로만 응답하세요:
+{
+  "reply": "대표님께 드리는 자연스러운 직장인 보고 답변 (3~5줄)",
+  "auto_dispatch": null 또는 {
+    "title": "팀원에게 배정할 구체적 업무 제목",
+    "asset_category": "차기작 | 귀신은과학이다 | 음악왕 | 25Hz | 궁디스튜디오 | 월급관리 | 전사운영",
+    "instruction": "담당 팀원이 웹 자료조사 후 작성할 구체적 실무 지시 사항"
+  }
+}`;
+
+      const raw = await callGemini(groundedPrompt, 'gemini-3.5-flash-lite', true);
+      let parsed: { reply?: string; auto_dispatch?: { title?: string; asset_category?: string; instruction?: string } | null } = {};
+      try {
+        parsed = JSON.parse(raw);
+      } catch {
+        parsed = { reply: raw, auto_dispatch: null };
+      }
+
+      const replyText = parsed.reply || '대표님, 확인했습니다.';
+      let dispatchedTask = null;
+
+      // 팀장 자율 업무 생성 및 하달(Auto-Dispatch)
+      if (parsed.auto_dispatch && parsed.auto_dispatch.title && parsed.auto_dispatch.instruction) {
+        const ad = parsed.auto_dispatch;
+        const { data: newTask } = await supabase
+          .from('tasks')
+          .insert({
+            title: ad.title,
+            asset_category: ad.asset_category || '전사운영',
+            department: leaderMeta.dept,
+            assigned_member: leaderMeta.member,
+            reviewer_leader: target_staff_id,
+            instruction: ad.instruction,
+            status: 'RESEARCHING',
+            revision_count: 0,
+          })
+          .select()
+          .single();
+
+        if (newTask) {
+          dispatchedTask = newTask;
+          await supabase.from('department_logs').insert({
+            department: leaderMeta.dept,
+            task_id: newTask.id,
+            sender_id: target_staff_id,
+            sender_name: leaderMeta.leaderName,
+            sender_role: '팀장',
+            message_type: 'RESEARCH',
+            content: `⚡ **[자율 업무 배정] ${ad.title}**\n대표님과 논의 완료했습니다. 바로 웹 자료조사 및 1차 초안 작성에 착수해 주세요.\n\n> 지시 내용: ${ad.instruction}`,
+            is_read: false,
+          });
+
+          await supabase
+            .from('staff_status')
+            .update({ status: 'WORKING', bubble_text: '웹 자료조사 중...', updated_at: new Date().toISOString() })
+            .eq('id', leaderMeta.member);
+        }
+      }
 
       await supabase.from('chat_messages').insert({
         target_staff_id,
         sender: 'ai',
-        message: reply,
+        message: replyText,
+        converted_task_id: dispatchedTask?.id || null,
       });
 
-      return new Response(JSON.stringify({ reply }), {
+      return new Response(JSON.stringify({ reply: replyText, dispatched_task: dispatchedTask }), {
         headers: { ...CORS_HEADERS, 'Content-Type': 'application/json' },
       });
     }
@@ -230,7 +287,7 @@ ${message}`;
 
       if (insertErr) throw insertErr;
 
-      // 부서톡에 업무 착수 알림 기록
+      // 부서톡에 팀장 즉시 접수(Ack) 메시지 기록
       const leaderMeta = DEPT_BY_LEADER[reviewer_leader] || { leaderName: '팀장' };
       await supabase.from('department_logs').insert({
         department,
@@ -239,16 +296,16 @@ ${message}`;
         sender_name: leaderMeta.leaderName,
         sender_role: '팀장',
         message_type: 'RESEARCH',
-        content: `📌 **[신규 업무 하달] ${title}**\n대표님 지시가 내려왔습니다. 담당 팀원은 웹 자료조사 및 1차 초안 작성에 즉시 착수해 주세요.\n\n> 지시 내용: ${instruction}`,
+        content: `네, 대표님! **[${title}]** 지시 내용 확인했습니다. 담당 팀원과 바로 웹 자료 조사 및 초안 작업에 착수하겠습니다.\n\n> 지시 내용: ${instruction}`,
         is_read: false,
       });
 
-      // 도트 오피스 상태: 팀원 자료조사 착수
+      // 도트 오피스 상태: 팀원 웹 자료조사 중
       await supabase
         .from('staff_status')
         .update({
           status: 'WORKING',
-          bubble_text: `${title.slice(0, 14)} 자료조사 착수`,
+          bubble_text: '웹 자료조사 중...',
           updated_at: new Date().toISOString(),
         })
         .eq('id', assigned_member);
@@ -348,6 +405,102 @@ ${assetsContext}
       }
 
       return new Response(JSON.stringify({ ok: true, count: proposals.length }), {
+        headers: { ...CORS_HEADERS, 'Content-Type': 'application/json' },
+      });
+    }
+
+    // 5) 전 부서 자율업무 일괄 가동 (마케팅·비즈니스·인사총무 각 1건씩 스스로 기안 -> 팀원 하달)
+    if (action === 'auto_dispatch_all') {
+      const { data: assetsData } = await supabase
+        .from('company_assets')
+        .select('*')
+        .order('priority', { ascending: true });
+      const assetsContext = formatCompanyAssets(assetsData);
+
+      const prompt = `${ANTI_HALLUCINATION_RULES}
+
+Goongdy Company의 3개 부서 팀장(마케팅팀 강시우, 비즈니스팀 한도윤, 인사총무팀 최진혁)이 각자 자기 소관 1군 자산을 점검해 오늘 당장 팀원에게 시킬 실무 작업 1건씩(총 3건)을 기안하라.
+- 마케팅팀 (강시우→윤하늘): 25Hz(제작중·미발매) 또는 귀신은 과학이다 중 1건
+- 비즈니스팀 (한도윤→오지훈): 불을 끄기 위해 불을 켠다(차기작) 또는 음악왕(출시준비) 중 1건
+- 인사총무팀 (최진혁→조은비): 전사 저작권/약관 심의 또는 API 무료 한도/일정 점검 1건
+
+[사내 자산 마스터북]
+${assetsContext}
+
+반드시 아래 JSON 형식으로만 응답하라:
+{
+  "dispatches": [
+    {
+      "department": "마케팅팀",
+      "assigned_member": "yoon_haneul",
+      "reviewer_leader": "kang_siwoo",
+      "leader_name": "강시우",
+      "asset_category": "25Hz",
+      "title": "구체적 실무 제목",
+      "instruction": "팀원이 웹 자료조사 후 작성할 구체적 지시 사항"
+    },
+    {
+      "department": "비즈니스팀",
+      "assigned_member": "oh_jihoon",
+      "reviewer_leader": "han_doyoon",
+      "leader_name": "한도윤",
+      "asset_category": "차기작",
+      "title": "구체적 실무 제목",
+      "instruction": "팀원이 웹 자료조사 후 작성할 구체적 지시 사항"
+    },
+    {
+      "department": "인사총무팀",
+      "assigned_member": "cho_eunbi",
+      "reviewer_leader": "choi_jinhyuk",
+      "leader_name": "최진혁",
+      "asset_category": "전사운영",
+      "title": "구체적 실무 제목",
+      "instruction": "팀원이 점검·작성할 구체적 지시 사항"
+    }
+  ]
+}`;
+
+      const raw = await callGemini(prompt, 'gemini-3.5-flash-lite', true);
+      const parsed = JSON.parse(raw);
+      const list = Array.isArray(parsed.dispatches) ? parsed.dispatches : [];
+      const createdTasks = [];
+
+      for (const item of list) {
+        const { data: newTask } = await supabase
+          .from('tasks')
+          .insert({
+            title: item.title,
+            asset_category: item.asset_category || '전사운영',
+            department: item.department,
+            assigned_member: item.assigned_member,
+            reviewer_leader: item.reviewer_leader,
+            instruction: item.instruction,
+            status: 'RESEARCHING',
+            revision_count: 0,
+          })
+          .select()
+          .single();
+
+        if (newTask) {
+          createdTasks.push(newTask);
+          await supabase.from('department_logs').insert({
+            department: item.department,
+            task_id: newTask.id,
+            sender_id: item.reviewer_leader,
+            sender_name: item.leader_name || '팀장',
+            sender_role: '팀장',
+            message_type: 'RESEARCH',
+            content: `⚡ **[전 부서 자율업무 가동] ${item.title}**\n1군 자산 점검 결과 금일 최우선 과제로 선정했습니다. 바로 웹 자료조사 및 초안 작성에 착수해 주세요.\n\n> 지시 내용: ${item.instruction}`,
+            is_read: false,
+          });
+          await supabase
+            .from('staff_status')
+            .update({ status: 'WORKING', bubble_text: '웹 자료조사 중...', updated_at: new Date().toISOString() })
+            .eq('id', item.assigned_member);
+        }
+      }
+
+      return new Response(JSON.stringify({ ok: true, tasks: createdTasks }), {
         headers: { ...CORS_HEADERS, 'Content-Type': 'application/json' },
       });
     }
