@@ -4,7 +4,7 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
   <title>Goongdy Company 2.0 | AI Virtual Office</title>
-  <link rel="stylesheet" href="./style.css?v=20" />
+  <link rel="stylesheet" href="./style.css?v=21" />
 </head>
 <body>
   <!-- 상단 헤더 -->
@@ -42,7 +42,10 @@
             <span id="tickerStatusBadge" class="status-pill status-IDLE">대기</span>
             <strong id="tickerTitle">현재 등록된 안건이 없습니다.</strong>
           </div>
-          <button id="runPendingManualBtn" class="btn btn-sm btn-accent">⚡ 대기안건 실행</button>
+          <div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap;">
+            <button id="retryAgendaBtn" class="btn btn-sm btn-danger hidden">🔄 강제 재실행</button>
+            <button id="runPendingManualBtn" class="btn btn-sm btn-accent">⚡ 대기안건 실행</button>
+          </div>
         </div>
         <div id="tickerMeta" class="ticker-meta">소집 부서: - · 갱신: -</div>
         <div id="tickerSummary" class="ticker-summary">부서톡 탭에서 팀장 회의실에 안건을 투척하면 실시간 진행상태가 여기에 표시됩니다.</div>
@@ -243,6 +246,6 @@
   <!-- 토스트 알림 -->
   <div id="toast" class="toast hidden"></div>
 
-  <script type="module" src="./app.js?v=20"></script>
+  <script type="module" src="./app.js?v=21"></script>
 </body>
 </html>

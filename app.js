@@ -181,6 +181,7 @@ function renderOfficeTicker() {
   const titleEl = document.getElementById('tickerTitle');
   const metaEl = document.getElementById('tickerMeta');
   const summaryEl = document.getElementById('tickerSummary');
+  const retryBtn = document.getElementById('retryAgendaBtn');
 
   if (!latest) {
     badgeEl.textContent = '대기';
@@ -188,20 +189,28 @@ function renderOfficeTicker() {
     titleEl.textContent = '현재 등록된 안건이 없습니다.';
     metaEl.textContent = '소집 부서: 없음';
     summaryEl.textContent = '[부서톡] 탭에서 팀장 회의실에 안건을 투척하면 실시간 진행상태가 표시됩니다.';
+    retryBtn?.classList.add('hidden');
     return;
   }
 
-  const status = String(val(latest, ['진행상태', '상태']) || '대기');
+  const status = String(val(latest, ['진행상태', '상태']) || '대기').trim();
   const title = val(latest, ['안건 제목', '안건 내용', '안건', '프로젝트 구분']) || '최신 안건';
   const called = val(latest, ['소집 부서', '소집부서', '참여 부서']) || '-';
   const summary = val(latest, ['비고/진행요약', '진행요약', '비고']) || '진행 내역을 집계 중입니다.';
-  const agendaId = val(latest, ['안건ID', 'ID']) || '';
+  const agendaId = String(val(latest, ['안건ID', 'ID']) || '').trim();
 
   badgeEl.textContent = status;
   badgeEl.className = `status-pill ${getMeetingStatusClass(status)}`;
   titleEl.textContent = agendaId ? `[${agendaId}] ${title}` : title;
   metaEl.textContent = `소집 부서: ${called} · 최근 동기화: ${formatTimeShort(state.updatedAt)}`;
   summaryEl.textContent = summary;
+
+  // 상태가 '오류' 또는 '진행중'일 때만 🔄 강제 재실행 버튼 노출
+  if (retryBtn) {
+    const canRetry = Boolean(agendaId) && (status === '오류' || status === '진행중');
+    retryBtn.classList.toggle('hidden', !canRetry);
+    retryBtn.dataset.agendaId = agendaId;
+  }
 }
 
 function renderStaffGrid(staffList) {
@@ -705,6 +714,29 @@ function bindEvents() {
     } finally {
       submitBtn.disabled = false;
       submitBtn.textContent = '🚀 안건 투척 및 회의 개시';
+    }
+  });
+
+  // 🔄 멈춘 안건 강제 재실행 (retry_agenda)
+  document.getElementById('retryAgendaBtn').addEventListener('click', async (e) => {
+    const btn = e.currentTarget;
+    const agendaId = btn.dataset.agendaId;
+    if (!agendaId) return;
+
+    btn.disabled = true;
+    btn.textContent = '🔄 재실행 요청 중...';
+    state.isPipelineRunning = true;
+    document.getElementById('pipelineRunningTag')?.classList.remove('hidden');
+
+    try {
+      await postCommand({ action: 'retry_agenda', agendaId });
+      showToast(`🔄 [${agendaId}] 안건을 초기화 후 강제 재가동했습니다! (5초 자동 갱신)`);
+      await syncFromServer(false);
+    } catch (err) {
+      showToast(`⚠️ 강제 재실행 실패: ${err.message}`);
+    } finally {
+      btn.disabled = false;
+      btn.textContent = '🔄 강제 재실행';
     }
   });
 
