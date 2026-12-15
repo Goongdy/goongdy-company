@@ -23,6 +23,7 @@ const state = {
   draftComments: {}, // 결재ID별 입력 중인 대표 코멘트 보존
   isFetching: false,
   isPipelineRunning: false,
+  lastDebateCount: 0,
 };
 
 let officeCanvas = null;
@@ -259,6 +260,7 @@ function renderDebates() {
 
   if (!state.debates.length) {
     feed.innerHTML = `
+      <div class="k-system-divider">👔 팀장 회의실이 열려 있습니다</div>
       <div class="k-row">
         <div class="k-avatar">👔</div>
         <div class="k-col">
@@ -269,19 +271,62 @@ function renderDebates() {
     return;
   }
 
-  feed.innerHTML = state.debates
-    .map((d) => {
-      const speaker = String(val(d, ['발언자 (팀장)', '발언자', '팀장']) || '팀장');
-      const round = val(d, ['회의 라운드', '라운드']) || '';
-      const agendaId = val(d, ['안건ID', '회의ID']) || '';
-      const time = val(d, ['발언일시', '일시']) || '';
-      const content = val(d, ['토론 및 부서별 R&R 합의 내용', '발언 내용', '내용']) || '';
+  // 안건ID별 회의 메타 정보 매핑
+  const meetingMap = {};
+  for (const m of state.meetings) {
+    const mid = String(val(m, ['안건ID', 'ID']) || '').trim();
+    if (mid) meetingMap[mid] = m;
+  }
 
-      const isCeo = speaker.includes('대표') || speaker.toUpperCase().includes('CEO');
-      const avatar = getSpeakerAvatar(speaker);
+  const prevScrollTop = feed.scrollTop;
+  const hasNewMessages = state.debates.length > state.lastDebateCount;
+  state.lastDebateCount = state.debates.length;
 
-      if (isCeo) {
-        return `
+  let prevAgendaId = null;
+  let prevDateLabel = null;
+  const htmlParts = [];
+
+  for (let i = 0; i < state.debates.length; i++) {
+    const d = state.debates[i];
+    const speaker = String(val(d, ['발언자 (팀장)', '발언자', '팀장']) || '팀장');
+    const round = val(d, ['회의 라운드', '라운드']) || '';
+    const agendaId = String(val(d, ['안건ID', '회의ID']) || '').trim();
+    const time = val(d, ['발언일시', '일시']) || '';
+    const content = val(d, ['토론 및 부서별 R&R 합의 내용', '발언 내용', '내용']) || '';
+
+    // 1) 날짜가 바뀔 때 카카오톡 날짜 구분선
+    const dateLabel = formatDateOnly(time);
+    if (dateLabel && dateLabel !== prevDateLabel) {
+      htmlParts.push(`<div class="k-system-divider">📅 ${escapeHtml(dateLabel)}</div>`);
+      prevDateLabel = dateLabel;
+    }
+
+    // 2) 안건(업무지시)이 바뀔 때 카카오톡 입장/퇴장 스타일 구분 안내
+    if (agendaId && agendaId !== prevAgendaId) {
+      if (prevAgendaId) {
+        const prevM = meetingMap[prevAgendaId];
+        const prevSt = String(val(prevM, ['진행상태', '상태']) || '');
+        const closeText = prevSt === '결재상신완료'
+          ? `✅ [${prevAgendaId}] 회의 및 결재 상신이 완료되어 퇴장했습니다`
+          : `🚪 [${prevAgendaId}] 안건 논의가 마무리되었습니다`;
+        htmlParts.push(`<div class="k-system-divider closing">${escapeHtml(closeText)}</div>`);
+      }
+
+      const curM = meetingMap[agendaId];
+      const mTitle = val(curM, ['안건 제목', '안건 내용', '안건']) || '';
+      const mTeams = val(curM, ['소집 부서', '소집부서']) || '';
+      const enterText = mTitle
+        ? `🚪 [${agendaId}] "${mTitle}" 회의에 ${mTeams || '팀장단'}이 입장했습니다`
+        : `🚪 [${agendaId}] 신규 안건 회의가 개시되었습니다`;
+      htmlParts.push(`<div class="k-system-divider">${escapeHtml(enterText)}</div>`);
+      prevAgendaId = agendaId;
+    }
+
+    const isCeo = speaker.includes('대표') || speaker.toUpperCase().includes('CEO');
+    const avatar = getSpeakerAvatar(speaker);
+
+    if (isCeo) {
+      htmlParts.push(`
         <div class="k-row me">
           <div class="k-col">
             <div class="k-bubble-wrap">
@@ -289,22 +334,36 @@ function renderDebates() {
               <span class="k-time">${escapeHtml(formatShortDateOrRaw(time))}</span>
             </div>
           </div>
-        </div>`;
-      }
-
-      return `
-      <div class="k-row">
-        <div class="k-avatar">${avatar}</div>
-        <div class="k-col" style="max-width:86%;">
-          <span class="k-sender">${escapeHtml(speaker)} ${round ? `<span class="tag-pill">${escapeHtml(round)}</span>` : ''} ${agendaId ? `<small style="color:var(--muted)">#${escapeHtml(agendaId)}</small>` : ''}</span>
-          <div class="k-bubble-wrap">
-            <div class="k-bubble other">${renderMarkdown(content)}</div>
-            <span class="k-time">${escapeHtml(formatShortDateOrRaw(time))}</span>
+        </div>`);
+    } else {
+      htmlParts.push(`
+        <div class="k-row">
+          <div class="k-avatar">${avatar}</div>
+          <div class="k-col" style="max-width:86%;">
+            <span class="k-sender">${escapeHtml(speaker)} ${round ? `<span class="tag-pill">${escapeHtml(round)}</span>` : ''}</span>
+            <div class="k-bubble-wrap">
+              <div class="k-bubble other">${renderMarkdown(content)}</div>
+              <span class="k-time">${escapeHtml(formatShortDateOrRaw(time))}</span>
+            </div>
           </div>
-        </div>
-      </div>`;
-    })
-    .join('');
+        </div>`);
+    }
+  }
+
+  // 마지막 안건이 이미 결재상신완료 상태면 하단에 종료 안내 표시
+  if (prevAgendaId) {
+    const lastM = meetingMap[prevAgendaId];
+    if (String(val(lastM, ['진행상태', '상태']) || '') === '결재상신완료') {
+      htmlParts.push(`<div class="k-system-divider closing">✅ [${escapeHtml(prevAgendaId)}] 회의 및 결재 상신이 완료되었습니다</div>`);
+    }
+  }
+
+  feed.innerHTML = htmlParts.join('');
+  if (hasNewMessages) {
+    feed.scrollTop = feed.scrollHeight;
+  } else {
+    feed.scrollTop = prevScrollTop;
+  }
 }
 
 function renderAudits() {
@@ -452,64 +511,51 @@ function renderApprovals() {
       const isPending = status === '결재대기';
       const draftVal = state.draftComments[approvalId] || '';
 
-      const ceoReplyBubble = !isPending
+      const ceoReplyBlock = !isPending
         ? `
-        <div class="k-row me">
-          <div class="k-col">
-            <div class="k-bubble-wrap">
-              <div class="k-bubble me">
-                <strong>[${escapeHtml(status)}]</strong> ${escapeHtml(ceoComment || '(코멘트 없음)')}
-                ${resultLog ? `<br/><small>처리결과: ${escapeHtml(resultLog)}</small>` : ''}
-              </div>
-            </div>
-          </div>
+        <div class="approval-ceo-result">
+          <strong>👑 대표 결재 [${escapeHtml(status)}]:</strong> ${escapeHtml(ceoComment || '(코멘트 없음)')}
+          ${resultLog ? `<div style="margin-top:4px;font-size:12px;opacity:0.85;">처리결과: ${escapeHtml(resultLog)}</div>` : ''}
         </div>`
         : '';
 
       return `
-      <div class="k-row">
-        <div class="k-avatar">🛡️</div>
-        <div class="k-col" style="max-width:88%;">
-          <span class="k-sender">결재 상신 · ${escapeHtml(depts)} <small style="color:var(--muted)">#${escapeHtml(approvalId || agendaId)}</small></span>
-          <div class="k-bubble-wrap">
-            <div class="k-bubble other k-report-card">
-              <div class="k-report-title">${escapeHtml(title)}</div>
-              <div class="k-report-tags">
-                <span class="tag-pill">${escapeHtml(depts)}</span>
-                <span class="status-pill ${isPending ? 'status-REVIEWING' : 'status-WORKING'}">${escapeHtml(status)}</span>
-              </div>
-
-              <div class="k-report-snippet">${renderMarkdown(output || '(산출물 없음)')}</div>
-
-              ${
-                risk
-                  ? `<div class="approval-risk-box"><strong>🛡️ 총무팀 & GPT 핵심 리스크·보완점</strong><br/>${renderMarkdown(risk)}</div>`
-                  : ''
-              }
-
-              <div class="k-bubble-actions">
-                <button type="button" class="btn btn-sm btn-primary open-approval-viewer" data-idx="${idx}">📄 산출물 크게 보기 / 다운로드</button>
-              </div>
-
-              ${
-                isPending
-                  ? `
-                <div class="approval-comment-box">
-                  <textarea class="ceo-comment-input" data-approval-id="${escapeHtml(approvalId)}" rows="2" placeholder="대표 의견 (승인·반려·보류 시 필수 입력)...">${escapeHtml(draftVal)}</textarea>
-                  <div class="k-bubble-actions">
-                    <button type="button" class="btn btn-sm btn-success decision-btn" data-id="${escapeHtml(approvalId)}" data-decision="승인">✅ 승인</button>
-                    <button type="button" class="btn btn-sm btn-danger decision-btn" data-id="${escapeHtml(approvalId)}" data-decision="반려">↩️ 반려</button>
-                    <button type="button" class="btn btn-sm btn-hold decision-btn" data-id="${escapeHtml(approvalId)}" data-decision="보류">⏸️ 보류</button>
-                  </div>
-                </div>`
-                  : ''
-              }
+      <article class="approval-full-card">
+        <div class="approval-full-head">
+          <div>
+            <div class="approval-full-title">${escapeHtml(title)}</div>
+            <div class="approval-full-meta" style="margin-top:4px;">
+              <span class="tag-pill">${escapeHtml(depts)}</span>
+              <span class="status-pill ${isPending ? 'status-REVIEWING' : 'status-WORKING'}">${escapeHtml(status)}</span>
+              <span>#${escapeHtml(approvalId || agendaId)}</span>
+              <span>· ${escapeHtml(formatShortDateOrRaw(submittedAt))}</span>
             </div>
-            <span class="k-time">${escapeHtml(formatShortDateOrRaw(submittedAt))}</span>
           </div>
+          <button type="button" class="btn btn-sm btn-primary open-approval-viewer" data-idx="${idx}">📄 크게 보기 / 다운로드</button>
         </div>
-      </div>
-      ${ceoReplyBubble}`;
+
+        <div class="approval-full-body">${renderMarkdown(output || '(산출물 없음)')}</div>
+
+        ${
+          risk
+            ? `<div class="approval-risk-box" style="margin-bottom:0;"><strong>🛡️ 총무팀 & GPT 핵심 리스크·보완점</strong><br/>${renderMarkdown(risk)}</div>`
+            : ''
+        }
+
+        ${
+          isPending
+            ? `
+          <div class="approval-comment-box">
+            <textarea class="ceo-comment-input" data-approval-id="${escapeHtml(approvalId)}" rows="2" placeholder="대표 의견 (승인·반려·보류 시 필수 입력)...">${escapeHtml(draftVal)}</textarea>
+            <div class="k-bubble-actions">
+              <button type="button" class="btn btn-sm btn-success decision-btn" data-id="${escapeHtml(approvalId)}" data-decision="승인">✅ 승인</button>
+              <button type="button" class="btn btn-sm btn-danger decision-btn" data-id="${escapeHtml(approvalId)}" data-decision="반려">↩️ 반려</button>
+              <button type="button" class="btn btn-sm btn-hold decision-btn" data-id="${escapeHtml(approvalId)}" data-decision="보류">⏸️ 보류</button>
+            </div>
+          </div>`
+            : ceoReplyBlock
+        }
+      </article>`;
     })
     .join('');
 
@@ -917,6 +963,13 @@ function formatTimeShort(iso) {
   const d = new Date(iso);
   if (Number.isNaN(d.getTime())) return String(iso);
   return d.toLocaleTimeString('ko-KR', { timeZone: 'Asia/Seoul', hour: '2-digit', minute: '2-digit', second: '2-digit' });
+}
+
+function formatDateOnly(raw) {
+  if (!raw) return '';
+  const d = new Date(raw);
+  if (Number.isNaN(d.getTime())) return '';
+  return d.toLocaleDateString('ko-KR', { timeZone: 'Asia/Seoul', year: 'numeric', month: 'long', day: 'numeric', weekday: 'short' });
 }
 
 function formatShortDateOrRaw(raw) {

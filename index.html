@@ -4,7 +4,7 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
   <title>Goongdy Company 2.0 | AI Virtual Office</title>
-  <link rel="stylesheet" href="./style.css?v=21" />
+  <link rel="stylesheet" href="./style.css?v=22" />
 </head>
 <body>
   <!-- 상단 헤더 -->
@@ -125,8 +125,8 @@
         <button class="subtab-btn" data-subtab="총무팀">🛡️ 총무팀</button>
       </div>
 
-      <!-- 회의실 타임라인 (debates) -->
-      <div id="deptDebatesView" class="kakao-shell">
+      <!-- 회의실 타임라인 (debates) — 한 화면 자체 스크롤 -->
+      <div id="deptDebatesView" class="kakao-shell dept-scroll-shell">
         <div class="kakao-topbar">
           <div class="kakao-room-title">
             <span class="kakao-room-avatar">👔</span>
@@ -140,7 +140,7 @@
       </div>
 
       <!-- 부서별 실무/교차검증 4단계 아코디언 뷰 (audits) -->
-      <div id="deptAuditsView" class="audit-list hidden"></div>
+      <div id="deptAuditsView" class="audit-list dept-audit-scroll hidden"></div>
     </section>
 
     <!-- =================================================================== -->
@@ -164,7 +164,7 @@
             <button class="chip" data-filter="보류">보류</button>
           </div>
         </div>
-        <div id="approvalList" class="kakao-feed"></div>
+        <div id="approvalList" class="approval-full-list"></div>
       </div>
     </section>
 
@@ -246,6 +246,6 @@
   <!-- 토스트 알림 -->
   <div id="toast" class="toast hidden"></div>
 
-  <script type="module" src="./app.js?v=21"></script>
+  <script type="module" src="./app.js?v=22"></script>
 </body>
 </html>
